@@ -69,7 +69,10 @@ jobs:
           STORE_PASSWORD: android
           KEY_PASSWORD: android
         run: |
-          if gradle assembleDebug assembleRelease testDebugUnitTest --stacktrace 2>&1 | tee build.log; then
+          set -o pipefail
+          gradle assembleDebug assembleRelease testDebugUnitTest --stacktrace 2>&1 | tee build.log
+          rc=${PIPESTATUS[0]}
+          if [ "$rc" -eq 0 ]; then
             echo "BUILD_FAILED=false" >> "$GITHUB_ENV"
           else
             echo "BUILD_FAILED=true" >> "$GITHUB_ENV"
@@ -127,7 +130,14 @@ jobs:
           script: |
             const fs = require('fs');
             let log = '';
-            try { log = fs.readFileSync('build.log', 'utf8').split('\n').slice(-120).join('\n'); } catch (e) {}
+            let errs = '';
+            try {
+              const bl = fs.readFileSync('build.log', 'utf8');
+              log = bl.split('\n').slice(-200).join('\n');
+              errs = bl.split('\n')
+                .filter(l => /^e: |error:|> Task .*FAILED|FAILURE: Build|What went wrong/.test(l))
+                .slice(0, 80).join('\n');
+            } catch (e) {}
             const buildFailed = '${{ env.BUILD_FAILED }}' === 'true';
             const publishFailed = '${{ env.PUBLISH_FAILED }}' === 'true';
             const isFailed = buildFailed || publishFailed;
@@ -141,5 +151,6 @@ jobs:
                 + '/actions/runs/' + context.runId
                 + '\nRelease: ' + context.serverUrl + '/' + context.repo.owner + '/' + context.repo.repo + '/releases/tag/debug-apk'
                 + '\nFiles: ' + '${{ env.ASSET_LIST }}'
+                + '\n\nОшибки (FAILED задачи и строки e:):\n\n```\n' + errs + '\n```'
                 + '\n\nХвост лога Gradle:\n\n```\n' + log + '\n```'
             });
