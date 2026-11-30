@@ -105,10 +105,14 @@ jobs:
             if [ -n "${DBG}" ]; then
               gh release view debug-apk >/dev/null 2>&1 || gh release create debug-apk --title "Debug APK (latest)" --notes "Автоматическая debug-сборка последнего коммита main"
               upload_with_retry debug-apk "${DBG}" || PUBLISHED_ALL=false
+            STAMP=$(date -u "+%Y-%m-%d %H:%M UTC")
+            SHORT_SHA="${GITHUB_SHA:0:8}"
+            gh release edit release-apk --notes "Обновлено: ${STAMP}. Коммит: ${SHORT_SHA}. Автоматическая release-сборка (R8 + shrink)." >/dev/null 2>&1 || true
+            gh release edit debug-apk --notes "Обновлено: ${STAMP}. Коммит: ${SHORT_SHA}. Автоматическая debug-сборка." >/dev/null 2>&1 || true
             fi
             if [ "${PUBLISHED_ALL}" = "true" ]; then
               echo "PUBLISH_FAILED=false" >> "$GITHUB_ENV"
-              ASSET_LIST=$( (gh release view release-apk --json assets -q '.assets[] | .name + " (" + (.size|tostring) + " bytes)"' 2>/dev/null; gh release view debug-apk --json assets -q '.assets[] | .name + " (" + (.size|tostring) + " bytes)"' 2>/dev/null) | paste -sd'; ' - )
+              ASSET_LIST=$( (gh release view release-apk --json assets -q '.assets[] | .name + " " + (.size|tostring) + " bytes"' 2>/dev/null; gh release view debug-apk --json assets -q '.assets[] | .name + " " + (.size|tostring) + " bytes"' 2>/dev/null) | tr '\n' ';')
               echo "ASSET_LIST=${ASSET_LIST}" >> "$GITHUB_ENV"
             else
               echo "PUBLISH_FAILED=true" >> "$GITHUB_ENV"
@@ -136,6 +140,6 @@ jobs:
                 + '\nRun: ' + context.serverUrl + '/' + context.repo.owner + '/' + context.repo.repo
                 + '/actions/runs/' + context.runId
                 + '\nRelease: ' + context.serverUrl + '/' + context.repo.owner + '/' + context.repo.repo + '/releases/tag/debug-apk'
-                + '\nFiles: ' + '$' + '{{ env.ASSET_LIST }}'
+                + '\nFiles: ' + '${{ env.ASSET_LIST }}'
                 + '\n\nХвост лога Gradle:\n\n```\n' + log + '\n```'
             });
