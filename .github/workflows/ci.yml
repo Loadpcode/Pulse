@@ -70,8 +70,10 @@ jobs:
           KEY_PASSWORD: android
         run: |
           set -o pipefail
+          set +e
           gradle assembleDebug assembleRelease testDebugUnitTest --stacktrace 2>&1 | tee build.log
           rc=${PIPESTATUS[0]}
+          set -e
           if [ "$rc" -eq 0 ]; then
             echo "BUILD_FAILED=false" >> "$GITHUB_ENV"
           else
