@@ -4,8 +4,8 @@ import android.Manifest
 import android.content.pm.PackageManager
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.camera.core.ImageAnalysis.COORDINATE_SYSTEM_VIEW_REFERENCED
-import androidx.camera.mlkit.vision.MlKitAnalyzer
+import androidx.camera.core.ImageAnalysis
+import androidx.camera.core.ImageProxy
 import androidx.camera.view.LifecycleCameraController
 import androidx.camera.view.PreviewView
 import androidx.compose.foundation.Canvas
@@ -59,6 +59,7 @@ import com.xraypulse.app.ui.components.tvFocusHighlight
 import com.google.mlkit.vision.barcode.BarcodeScannerOptions
 import com.google.mlkit.vision.barcode.BarcodeScanning
 import com.google.mlkit.vision.barcode.common.Barcode
+import com.google.mlkit.vision.common.InputImage
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -247,18 +248,25 @@ fun QrScannerScreen(
                             val executor = ContextCompat.getMainExecutor(ctx)
                             cameraController.setImageAnalysisAnalyzer(
                                 executor,
-                                MlKitAnalyzer(
-                                    listOf(barcodeScanner),
-                                    COORDINATE_SYSTEM_VIEW_REFERENCED,
-                                    executor
-                                ) { result ->
-                                    if (handledCode) return@MlKitAnalyzer
-                                    val codes = result?.getValue(barcodeScanner).orEmpty()
-                                    val value = codes.firstNotNullOfOrNull { it.rawValue }
-                                    if (!value.isNullOrBlank()) {
-                                        handledCode = true
-                                        onQrScanned(value)
-                                    }
+                                ImageAnalysis.Analyzer { proxy ->
+                                    if (handledCode) { proxy.close(); return@Analyzer }
+                                    val mediaImage = proxy.image
+                                    if (mediaImage == null) { proxy.close(); return@Analyzer }
+                                    val input = InputImage.fromMediaImage(
+                                        mediaImage,
+                                        proxy.imageInfo.rotationDegrees
+                                    )
+                                    barcodeScanner.process(input)
+                                        .addOnSuccessListener { codes ->
+                                            if (handledCode) return@addOnSuccessListener
+                                            val value = codes.firstNotNullOfOrNull { it.rawValue }
+                                            if (!value.isNullOrBlank()) {
+                                                handledCode = true
+                                                runCatching { onQrScanned(value) }
+                                            }
+                                        }
+                                        .addOnFailureListener { /* skip unreadable frames */ }
+                                        .addOnCompleteListener { proxy.close() }
                                 }
                             )
                             cameraController.bindToLifecycle(lifecycleOwner)

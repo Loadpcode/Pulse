@@ -2,6 +2,7 @@ package com.xraypulse.app
 
 import android.app.Application
 import android.os.Build
+import android.util.Log
 import com.xraypulse.app.data.local.AppDatabase
 import com.xraypulse.app.data.local.SettingsDataStore
 import com.xraypulse.app.data.repository.ProfileRepository
@@ -43,11 +44,30 @@ class XrayPulseApp : Application() {
 
     override fun onCreate() {
         super.onCreate()
+        installCrashCapture()
         if (isVpnProcess()) {
             VpnSessionManager.initVpnProcess(this)
         } else {
             VpnSessionManager.initMainProcess(this)
             container = AppContainer(this)
+        }
+    }
+
+    // Persists the stack trace of any uncaught exception so it can be inspected
+    // later on the Logs screen (the app has no backend to report to).
+    private fun installCrashCapture() {
+        val previous = Thread.getDefaultUncaughtExceptionHandler()
+        Thread.setDefaultUncaughtExceptionHandler { thread, throwable ->
+            runCatching {
+                File(filesDir, "last_crash.txt").writeText(
+                    buildString {
+                        appendLine("time: " + System.currentTimeMillis())
+                        appendLine("thread: " + thread.name)
+                        appendLine(Log.getStackTraceString(throwable))
+                    }
+                )
+            }
+            previous?.uncaughtException(thread, throwable)
         }
     }
 

@@ -31,6 +31,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.AnnotatedString
@@ -38,6 +39,7 @@ import androidx.compose.ui.unit.dp
 import com.xraypulse.app.R
 import com.xraypulse.app.ui.components.tvFocusHighlight
 import com.xraypulse.app.ui.theme.MonoMetricStyle
+import java.io.File
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -126,6 +128,15 @@ fun LogsContent(
     modifier: Modifier = Modifier
 ) {
     val clipboard = LocalClipboardManager.current
+    val context = LocalContext.current
+    val crashReport = remember {
+        runCatching { File(context.filesDir, "last_crash.txt").readText() }.getOrNull()
+    }
+    val displayLines = if (crashReport.isNullOrBlank()) {
+        logs
+    } else {
+        listOf("=== LAST CRASH ===") + crashReport.lines() + listOf("=== END CRASH ===", "") + logs
+    }
     Column(modifier = modifier) {
         if (showInlineActions) {
             Row(
@@ -193,7 +204,7 @@ fun LogsContent(
                 verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 itemsIndexed(
-                    items = logs,
+                    items = displayLines,
                     key = { index, _ -> index }
                 ) { _, line ->
                     Text(
