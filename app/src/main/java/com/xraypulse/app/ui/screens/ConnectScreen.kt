@@ -198,7 +198,6 @@ fun ConnectScreen(
     onPingSubscription: (Long?) -> Unit,
     onImportClipboard: () -> Unit,
     onImportManualLink: (String) -> Unit,
-    onScanQr: () -> Unit,
     onOpenSettings: () -> Unit,
     onShareProfile: (ServerProfileEntity) -> Unit = {},
     onShareSubscription: (SubscriptionEntity) -> Unit = {},
@@ -385,25 +384,6 @@ fun ConnectScreen(
                                 showManualLinkDialog = true
                             },
                             modifier = Modifier.testTag("menu_item_manual")
-                        )
-                        DropdownMenuItem(
-                            text = {
-                                Text(
-                                    text = stringResource(R.string.menu_qr),
-                                    style = MaterialTheme.typography.bodyLarge
-                                )
-                            },
-                            leadingIcon = {
-                                Icon(
-                                    imageVector = AppIcons.QrCodeScanner,
-                                    contentDescription = stringResource(R.string.menu_qr)
-                                )
-                            },
-                            onClick = {
-                                addMenuExpanded = false
-                                onScanQr()
-                            },
-                            modifier = Modifier.testTag("menu_item_qr")
                         )
                     }
                 }

@@ -21,9 +21,6 @@ data object TrafficSettingsRoute
 data object AppRoutingRoute
 
 @Serializable
-data object QrScannerRoute
-
-@Serializable
 data object LogsRoute
 
 @Serializable

@@ -7,17 +7,14 @@ import android.content.pm.PackageManager
 import android.net.VpnService
 import android.os.Build
 import android.os.Bundle
-import androidx.activity.BackEventCompat
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
-import androidx.activity.compose.PredictiveBackHandler
 import androidx.activity.compose.LocalActivityResultRegistryOwner
 import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.tween
@@ -56,7 +53,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.TransformOrigin
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalConfiguration
@@ -68,7 +64,6 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
-import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import com.xraypulse.app.data.parser.ShareUriParser
 import com.xraypulse.app.model.AppThemeMode
@@ -82,7 +77,6 @@ import com.xraypulse.app.ui.navigation.AppSettingsRoute
 import com.xraypulse.app.ui.navigation.ConfigPreviewRoute
 import com.xraypulse.app.ui.navigation.ConnectRoute
 import com.xraypulse.app.ui.navigation.LogsRoute
-import com.xraypulse.app.ui.navigation.QrScannerRoute
 import com.xraypulse.app.ui.navigation.SettingsRoute
 import com.xraypulse.app.ui.navigation.TrafficSettingsRoute
 import com.xraypulse.app.ui.navigation.VisualSettingsRoute
@@ -91,7 +85,6 @@ import com.xraypulse.app.ui.screens.AppSettingsScreen
 import com.xraypulse.app.ui.screens.ConfigPreviewScreen
 import com.xraypulse.app.ui.screens.ConnectScreen
 import com.xraypulse.app.ui.screens.LogsScreen
-import com.xraypulse.app.ui.screens.QrScannerScreen
 import com.xraypulse.app.ui.screens.SettingsScreen
 import com.xraypulse.app.ui.screens.TrafficSettingsScreen
 import com.xraypulse.app.ui.screens.VisualSettingsScreen
@@ -107,8 +100,6 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
-import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.launch
 
 private class ErrorSnackbarVisuals(
@@ -279,12 +270,6 @@ private fun XRayPulseSingleRoot(
     onWillLaunchExternalPrompt: () -> Unit
 ) {
     val navController = rememberNavController()
-
-    // Predictive back state: tracks gesture progress so the current screen can be
-    // scaled/faded/slid while the user swipes from the edge.
-    val backProgress = remember { Animatable(0f) }
-    var backEdge by remember { mutableIntStateOf(BackEventCompat.EDGE_LEFT) }
-    var isPredictingBack by remember { mutableStateOf(false) }
     val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
@@ -532,18 +517,6 @@ private fun XRayPulseSingleRoot(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(innerPadding)
-                .graphicsLayer {
-                    val p = if (isPredictingBack) backProgress.value else 0f
-                    if (p > 0f) {
-                        val edgeShift = if (backEdge == BackEventCompat.EDGE_RIGHT) -1f else 1f
-                        scaleX = 1f - (0.07f * p)
-                        scaleY = 1f - (0.07f * p)
-                        alpha = 1f - (0.3f * p)
-                        translationX = edgeShift * 22.dp.toPx() * p
-                        shape = RoundedCornerShape(24.dp)
-                        clip = true
-                    }
-                }
         ) {
             composable<ConnectRoute> {
                 ConnectScreen(
@@ -587,7 +560,6 @@ private fun XRayPulseSingleRoot(
                         importRawLink(text)
                     },
                     onImportManualLink = ::importRawLink,
-                    onScanQr = { navController.navigate(QrScannerRoute) },
                     onOpenSettings = { navController.navigate(SettingsRoute) },
                     onShareProfile = { profile ->
                         shareText(
@@ -609,16 +581,6 @@ private fun XRayPulseSingleRoot(
                                 subject = context.getString(R.string.app_name)
                             )
                         }
-                    }
-                )
-            }
-
-            composable<QrScannerRoute> {
-                QrScannerScreen(
-                    onBack = { navController.popBackStack() },
-                    onQrScanned = { raw ->
-                        importRawLink(raw)
-                        navController.popBackStack()
                     }
                 )
             }
@@ -765,25 +727,5 @@ private fun XRayPulseSingleRoot(
                 )
             }
         }
-    // App-level predictive back: while the user swipes from the edge, the current
-    // screen shrinks/fades to preview the previous screen behind it. Registered
-    // after NavHost so this callback wins over the default back handling (LIFO).
-    val currentEntry by navController.currentBackStackEntryAsState()
-    val canGoBack = currentEntry != null && navController.previousBackStackEntry != null
-    PredictiveBackHandler(enabled = canGoBack) { progressFlow: Flow<BackEventCompat> ->
-        try {
-            progressFlow.collect { event ->
-                isPredictingBack = true
-                backEdge = event.swipeEdge
-                backProgress.snapTo(event.progress.coerceIn(0f, 1f))
-            }
-            isPredictingBack = false
-            backProgress.snapTo(0f)
-            navController.popBackStack()
-        } catch (_: CancellationException) {
-            backProgress.animateTo(0f, tween(durationMillis = 180))
-            isPredictingBack = false
-        }
-    }
     }
 }
