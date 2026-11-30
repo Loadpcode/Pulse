@@ -1,5 +1,3 @@
-@file:OptIn(androidx.activity.ExperimentalActivityApi::class)
-
 package com.xraypulse.app
 
 import android.Manifest
