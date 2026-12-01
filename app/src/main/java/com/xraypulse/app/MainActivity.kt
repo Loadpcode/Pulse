@@ -133,10 +133,16 @@ class MainActivity : ComponentActivity() {
                 .filter { it.physicalWidth == current.physicalWidth && it.physicalHeight == current.physicalHeight }
                 .maxByOrNull { it.refreshRate }
                 ?: return
-            if (best.modeId != current.modeId && best.refreshRate > current.refreshRate) {
-                window.attributes = window.attributes.also { it.preferredDisplayModeId = best.modeId }
+            window.attributes = window.attributes.also {
+                it.preferredDisplayModeId = best.modeId
+                it.preferredRefreshRate = best.refreshRate
             }
         }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        applyHighRefreshRate()
     }
 
     @OptIn(ExperimentalMaterial3WindowSizeClassApi::class)
