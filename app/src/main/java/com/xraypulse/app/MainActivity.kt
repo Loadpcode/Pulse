@@ -118,6 +118,11 @@ class MainActivity : ComponentActivity() {
     private var wentToBackground = false
     private var suppressNextBackgroundSync = false
 
+    override fun onAttachedToWindow() {
+        super.onAttachedToWindow()
+        applyHighRefreshRate()
+    }
+
     // Asks the system for the highest refresh rate available at the current
     // resolution (e.g. 120 Hz), so animations are not locked to 60 Hz.
     private fun applyHighRefreshRate() {
@@ -137,6 +142,7 @@ class MainActivity : ComponentActivity() {
                 it.preferredDisplayModeId = best.modeId
                 it.preferredRefreshRate = best.refreshRate
             }
+            android.util.Log.i("XRayPulse", "Requested display mode " + best.modeId + " at " + best.refreshRate + " Hz (was " + current.refreshRate + " Hz)")
         }
     }
 
