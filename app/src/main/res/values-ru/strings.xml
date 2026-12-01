@@ -13,7 +13,6 @@
     <string name="label_no_server_selected">Сервер не выбран</string>
     <string name="menu_import_clipboard">Буфер обмена</string>
     <string name="menu_manual_input">Ручной ввод</string>
-    <string name="menu_qr">QR</string>
     <string name="hint_manual_link_input">vless://, vmess://, trojan://, hy2://, https://…</string>
     <string name="action_refresh">Обновить</string>
     <string name="action_toggle_list">Скрыть или показать список</string>
@@ -50,14 +49,6 @@
     <string name="action_add">Добавить</string>
 
     <!-- QR Scanner -->
-    <string name="qr_title">Сканер QR-кода</string>
-    <string name="qr_hint">Наведите камеру на QR-код VLESS, VMess, Trojan или Hysteria2</string>
-    <string name="qr_permission_title">Нужен доступ к камере</string>
-    <string name="qr_permission_desc">Разрешите доступ к камере, чтобы сканировать QR-коды серверов в XRay Pulse.</string>
-    <string name="action_grant_camera">Разрешить камеру</string>
-    <string name="qr_no_camera_title">Камера не обнаружена</string>
-    <string name="qr_no_camera_desc">На этом устройстве нет камеры. Вернитесь назад, чтобы вставить ссылку из буфера обмена или ввести её вручную.</string>
-    <string name="action_go_back">Назад</string>
 
     <!-- App Routing -->
     <string name="search_apps_hint">Поиск приложений…</string>

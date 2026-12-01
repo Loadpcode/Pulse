@@ -13,7 +13,6 @@
     <string name="label_no_server_selected">No server configured</string>
     <string name="menu_import_clipboard">Clipboard</string>
     <string name="menu_manual_input">Manual Input</string>
-    <string name="menu_qr">QR</string>
     <string name="hint_manual_link_input">vless://, vmess://, trojan://, hy2://, https://…</string>
     <string name="action_refresh">Refresh</string>
     <string name="action_toggle_list">Toggle server list</string>
@@ -50,14 +49,6 @@
     <string name="action_add">Add</string>
 
     <!-- QR Scanner -->
-    <string name="qr_title">Scan Server QR</string>
-    <string name="qr_hint">Point your camera at a VLESS, VMess, Trojan, or Hysteria2 QR code</string>
-    <string name="qr_permission_title">Camera access required</string>
-    <string name="qr_permission_desc">Allow camera access to scan server QR codes directly into XRay Pulse.</string>
-    <string name="action_grant_camera">Grant Camera Permission</string>
-    <string name="qr_no_camera_title">No camera detected</string>
-    <string name="qr_no_camera_desc">This device has no built-in camera. Return to the main screen to paste a link from the clipboard or enter it manually.</string>
-    <string name="action_go_back">Back</string>
 
     <!-- App Routing -->
     <string name="search_apps_hint">Search installed apps…</string>
