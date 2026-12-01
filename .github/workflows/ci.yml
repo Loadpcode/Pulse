@@ -142,8 +142,8 @@ jobs:
               const bl = fs.readFileSync('build.log', 'utf8');
               log = bl.split('\n').slice(-200).join('\n');
               errs = bl.split('\n')
-                .filter(l => /^e: |error:|> Task .*FAILED|FAILURE: Build|What went wrong/.test(l))
-                .slice(0, 80).join('\n');
+                .filter(l => /FAILED|error:|AssertionError|Exception|What went wrong/.test(l) && !/^\s*at /.test(l))
+                .slice(0, 120).join('\n');
             } catch (e) {}
             const buildFailed = '${{ env.BUILD_FAILED }}' === 'true';
             const publishFailed = '${{ env.PUBLISH_FAILED }}' === 'true';
