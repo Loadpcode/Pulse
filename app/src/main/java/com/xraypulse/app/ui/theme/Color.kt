@@ -23,7 +23,7 @@ val OnSkyIndigo = Color(0xFF071D3B)
 val OnSkyIndigoContainer = Color(0xFFDBEAFE)
 
 val MintAccent = Color(0xFF34D399)
-val AmberLatency = Color(0xFFFFB74D)
+val AmberLatency = Color(0xFFFBBF24)
 val CoralError = Color(0xFFF87171)
 val CoralErrorContainer = Color(0xFF4C1619)
 
