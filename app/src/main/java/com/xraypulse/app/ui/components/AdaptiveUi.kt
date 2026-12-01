@@ -65,8 +65,6 @@ fun Context.isAndroidTv(): Boolean {
     return isTvUiMode || (hasLeanback && noTouchscreen)
 }
 
-fun Context.hasCameraHardware(): Boolean =
-    packageManager.hasSystemFeature(PackageManager.FEATURE_CAMERA_ANY)
 
 @Composable
 fun rememberAdaptiveLayoutSpec(

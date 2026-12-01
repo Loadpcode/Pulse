@@ -73,19 +73,7 @@ object AppIcons {
         )
     }
 
-    val FlashOff: ImageVector by lazy {
-        icon(
-            "FlashOff",
-            "M17,10h-3.61l2.28,2.28zM17,2H7v1.61l6.13,6.13zM3.41,2.86L2,4.27l5,5V13h3v9l3.58,-6.15L17.73,20l1.41,-1.41z"
-        )
-    }
 
-    val FlashOn: ImageVector by lazy {
-        icon(
-            "FlashOn",
-            "M7,2v11h3v9l7,-12h-4l4,-8z"
-        )
-    }
 
     val NetworkCheck: ImageVector by lazy {
         icon(
@@ -94,12 +82,6 @@ object AppIcons {
         )
     }
 
-    val NoPhotography: ImageVector by lazy {
-        icon(
-            "NoPhotography",
-            "M10.94,8.12L7.48,4.66 9,3h6l1.83,2H20c1.1,0 2,0.9 2,2v12c0,0.05 -0.01,0.1 -0.02,0.16l-5.1,-5.1c0.08,-0.35 0.12,-0.7 0.12,-1.06 0,-2.76 -2.24,-5 -5,-5 -0.36,0 -0.71,0.04 -1.06,0.12zM20.49,23.31L18.17,21H4c-1.1,0 -2,-0.9 -2,-2V7c0,-0.59 0.27,-1.12 0.68,-1.49L0.69,3.51 2.1,2.1l19.8,19.8 -1.41,1.41zM14.49,17.32l-1.5,-1.5C12.67,15.94 12.35,16 12,16c-1.66,0 -3,-1.34 -3,-3 0,-0.35 0.06,-0.67 0.17,-0.98l-1.5,-1.5C7.25,11.24 7,12.09 7,13c0,2.76 2.24,5 5,5 0.91,0 1.76,-0.25 2.49,-0.68z"
-        )
-    }
 
     val Palette: ImageVector by lazy {
         icon(
@@ -115,12 +97,6 @@ object AppIcons {
         )
     }
 
-    val QrCodeScanner: ImageVector by lazy {
-        icon(
-            "QrCodeScanner",
-            "M9.5,6.5v3h-3v-3h3M11,5H5v6h6V5zM9.5,14.5v3h-3v-3h3M11,13H5v6h6V13zM17.5,6.5v3h-3v-3h3M19,5h-6v6h6V5zM13,13h1.5v1.5H13V13zM14.5,14.5H16V16h-1.5V14.5zM16,13h1.5v1.5H16V13zM13,16h1.5v1.5H13V16zM14.5,17.5H16V19h-1.5V17.5zM16,16h1.5v1.5H16V16zM17.5,14.5H19V16h-1.5V14.5zM17.5,17.5H19V19h-1.5V17.5zM22,7h-2V4h-3V2h5V7zM22,22v-5h-2v3h-3v2H22zM2,22h5v-2H4v-3H2V22zM2,2v5h2V4h3V2H2z"
-        )
-    }
 
     val RestartAlt: ImageVector by lazy {
         icon(
