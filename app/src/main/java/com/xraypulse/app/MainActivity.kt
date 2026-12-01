@@ -7,6 +7,7 @@ import android.content.pm.PackageManager
 import android.net.VpnService
 import android.os.Build
 import android.os.Bundle
+import android.view.Display
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.LocalActivityResultRegistryOwner
@@ -117,6 +118,25 @@ class MainActivity : ComponentActivity() {
     private var wentToBackground = false
     private var suppressNextBackgroundSync = false
 
+    // Asks the system for the highest refresh rate available at the current
+    // resolution (e.g. 120 Hz), so animations are not locked to 60 Hz.
+    private fun applyHighRefreshRate() {
+        val display: Display? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            display
+        } else {
+            @Suppress("DEPRECATION")
+            windowManager.defaultDisplay
+        }
+        val current = display?.mode ?: return
+        val best = display.supportedModes
+            .filter { it.physicalWidth == current.physicalWidth && it.physicalHeight == current.physicalHeight }
+            .maxByOrNull { it.refreshRate }
+            ?: return
+        if (best.modeId != current.modeId && best.refreshRate > current.refreshRate) {
+            window.attributes = window.attributes.also { it.preferredDisplayModeId = best.modeId }
+        }
+    }
+
     @OptIn(ExperimentalMaterial3WindowSizeClassApi::class)
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -126,6 +146,7 @@ class MainActivity : ComponentActivity() {
             statusBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
             navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
         )
+        applyHighRefreshRate()
         val container = (application as XrayPulseApp).container
         val factory = AppViewModelFactory(container)
 
