@@ -210,4 +210,66 @@ class VpnCoreConfigTests {
         assertNotNull(com.xraypulse.app.vpn.VpnLaunchStore.read(context, expectedProfileId = -1L))
         assertEquals(null, com.xraypulse.app.vpn.VpnLaunchStore.read(context, expectedProfileId = 99L))
     }
+
+    @Test
+    fun `hysteria2 without speed params uses zero defaults`() {
+        val hy2 = ShareUriParser.parseSingle(
+            "hysteria2://secret@hy.example.net:443?sni=hy.example.net#Fast Node"
+        )!!
+        assertEquals(0, hy2.upMbps)
+        assertEquals(0, hy2.downMbps)
+        val hysteriaSettings = JSONObject(XrayConfigBuilder.buildFullConfig(hy2, AppSettings(), emptyList()))
+            .getJSONArray("outbounds").getJSONObject(0)
+            .getJSONObject("streamSettings").getJSONObject("hysteriaSettings")
+        assertTrue(!hysteriaSettings.has("up"))
+        assertTrue(!hysteriaSettings.has("down"))
+    }
+
+    @Test
+    fun `ipv6 host brackets stripped and spaces in name tolerated`() {
+        val parsed = ShareUriParser.parseSingle(
+            "vless://11111111-2222-3333-4444-555555555555@[2001:db8::1]:443?security=tls#My Node"
+        )
+        assertNotNull(parsed)
+        parsed!!
+        assertEquals("2001:db8::1", parsed.address)
+        assertEquals("My Node", parsed.name)
+    }
+
+    @Test
+    fun `xhttp mode and extra parsed and wired into xhttpSettings`() {
+        val parsed = ShareUriParser.parseSingle(
+            "vless://11111111-2222-3333-4444-555555555555@x.example.com:443?type=xhttp" +
+                "&security=tls&path=%2Fx&mode=packet-up&extra=%7B%22maxConcurrency%22%3A8%7D#X"
+        )!!
+        assertEquals(TransportType.XHTTP, parsed.transport)
+        assertEquals("packet-up", parsed.xhttpMode)
+        val settings = JSONObject(XrayConfigBuilder.buildFullConfig(parsed, AppSettings(), emptyList()))
+            .getJSONArray("outbounds").getJSONObject(0)
+            .getJSONObject("streamSettings").getJSONObject("xhttpSettings")
+        assertEquals("packet-up", settings.getString("mode"))
+        assertEquals(8, settings.getJSONObject("extra").getInt("maxConcurrency"))
+    }
+
+    @Test
+    fun `kcp and h2 transports build their stream settings`() {
+        val kcp = ShareUriParser.parseSingle(
+            "vless://11111111-2222-3333-4444-555555555555@k.example.com:443?type=kcp&security=none&headerType=srtp#K"
+        )!!
+        assertEquals(TransportType.KCP, kcp.transport)
+        val kcpSettings = JSONObject(XrayConfigBuilder.buildFullConfig(kcp, AppSettings(), emptyList()))
+            .getJSONArray("outbounds").getJSONObject(0)
+            .getJSONObject("streamSettings").getJSONObject("kcpSettings")
+        assertEquals("srtp", kcpSettings.getJSONObject("header").getString("type"))
+
+        val h2 = ShareUriParser.parseSingle(
+            "vless://11111111-2222-3333-4444-555555555555@h.example.com:443?type=h2" +
+                "&security=tls&path=%2Fh&host=h.example.com#H"
+        )!!
+        assertEquals(TransportType.H2, h2.transport)
+        val httpSettings = JSONObject(XrayConfigBuilder.buildFullConfig(h2, AppSettings(), emptyList()))
+            .getJSONArray("outbounds").getJSONObject(0)
+            .getJSONObject("streamSettings").getJSONObject("httpSettings")
+        assertEquals("/h", httpSettings.getString("path"))
+    }
 }
