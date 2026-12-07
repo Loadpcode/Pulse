@@ -200,3 +200,5 @@ jobs:
                 await github.rest.issues.create({ ...repo, title, body });
               }
             }
+
+# Rebuild trigger: pushes to main start a fresh CI build automatically.
