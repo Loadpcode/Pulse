@@ -193,6 +193,7 @@ fun ConnectScreen(
     onReorderProfiles: (List<Long>) -> Unit = {},
     onRefreshSubscription: (Long?) -> Unit,
     onRenameSubscription: (Long, String) -> Unit,
+    onDeleteProfile: (ServerProfileEntity) -> Unit = {},
     onDeleteSubscription: (Long) -> Unit,
     onPingProfile: (ServerProfileEntity) -> Unit,
     onPingSubscription: (Long?) -> Unit,
@@ -211,6 +212,7 @@ fun ConnectScreen(
     var addMenuExpanded by remember { mutableStateOf(false) }
     var showManualLinkDialog by remember { mutableStateOf(false) }
     var renamingSubscription by remember { mutableStateOf<SubscriptionEntity?>(null) }
+    var profileToDelete by remember { mutableStateOf<ServerProfileEntity?>(null) }
     var isDraggingServer by remember { mutableStateOf(false) }
     val expandedCardIds = remember { mutableStateMapOf<Long, Boolean>() }
 
@@ -563,6 +565,8 @@ fun ConnectScreen(
                                 onRefresh = { onRefreshSubscription(sub.id) },
                                 onRename = { renamingSubscription = sub },
                                 onDelete = { onDeleteSubscription(sub.id) },
+                            onDeleteProfile = { profileToDelete = it },
+                                onDeleteProfile = { profileToDelete = it },
                                 onToggleList = { expandedCardIds[sub.id] = !isExpanded },
                                 onSelectProfile = onSelectProfile,
                                 onReorderProfiles = onReorderProfiles,
@@ -595,6 +599,8 @@ fun ConnectScreen(
                                     onRefresh = { onRefreshSubscription(null) },
                                     onRename = {},
                                     onDelete = {},
+                                onDeleteProfile = { profileToDelete = it },
+                                    onDeleteProfile = { profileToDelete = it },
                                     onToggleList = { expandedCardIds[-1L] = !isExpanded },
                                     onSelectProfile = onSelectProfile,
                                     onReorderProfiles = onReorderProfiles,
@@ -803,6 +809,42 @@ fun ConnectScreen(
             }
         )
     }
+
+    profileToDelete?.let { targetProfile ->
+        PredictiveBackAlertDialog(
+            onDismissRequest = { profileToDelete = null },
+            containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+            shape = DialogCornerShape,
+            title = {
+                Text(
+                    text = stringResource(R.string.delete_server_title),
+                    style = MaterialTheme.typography.titleLarge
+                )
+            },
+            text = {
+                Text(
+                    text = stringResource(R.string.delete_server_text, targetProfile.name),
+                    style = MaterialTheme.typography.bodyMedium
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        onDeleteProfile(targetProfile)
+                        profileToDelete = null
+                    },
+                    modifier = Modifier.testTag("delete_server_confirm")
+                ) {
+                    Text(stringResource(R.string.action_delete), color = MaterialTheme.colorScheme.error)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { profileToDelete = null }) {
+                    Text(stringResource(R.string.action_cancel))
+                }
+            }
+        )
+    }
 }
 
 @OptIn(ExperimentalFoundationApi::class)
@@ -819,6 +861,7 @@ private fun SubscriptionCardWindow(
     onRefresh: () -> Unit,
     onRename: () -> Unit,
     onDelete: () -> Unit,
+    onDeleteProfile: (ServerProfileEntity) -> Unit,
     onToggleList: () -> Unit,
     onSelectProfile: (Long) -> Unit,
     onReorderProfiles: (List<Long>) -> Unit,
@@ -1457,6 +1500,22 @@ private fun SubscriptionCardWindow(
                                                 imageVector = AppIcons.Share,
                                                 contentDescription = stringResource(R.string.action_share_server),
                                                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                        }
+
+                                        IconButton(
+                                            onClick = { onDeleteProfile(profile) },
+                                            modifier = Modifier
+                                                .size(48.dp)
+                                                .tvFocusHighlight(cornerRadius = 12.dp, scaleOnFocus = 1.05f)
+                                                .clip(ActionTileShape)
+                                                .testTag("server_delete_button_" + profile.id)
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Default.Delete,
+                                                contentDescription = stringResource(R.string.action_delete_server),
+                                                tint = MaterialTheme.colorScheme.error,
                                                 modifier = Modifier.size(18.dp)
                                             )
                                         }

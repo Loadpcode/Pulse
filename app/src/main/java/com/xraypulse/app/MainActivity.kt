@@ -588,6 +588,7 @@ private fun XRayPulseSingleRoot(
                     },
                     onRenameSubscription = connectViewModel::renameSubscription,
                     onDeleteSubscription = connectViewModel::deleteSubscription,
+        onDeleteProfile = connectViewModel::deleteProfile,
                     onPingProfile = connectViewModel::testProfilePing,
                     onPingSubscription = connectViewModel::testSubscriptionPing,
                     onImportClipboard = {

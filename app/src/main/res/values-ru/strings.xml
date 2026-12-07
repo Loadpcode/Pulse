@@ -46,6 +46,9 @@
     <string name="msg_sub_added">Подписка обновлена (серверов: %1$d)</string>
     <string name="msg_sub_error">Ошибка обновления подписки: %1$s</string>
     <string name="action_cancel">Отмена</string>
+    <string name="action_delete_server">Удалить сервер</string>
+    <string name="delete_server_title">Удаление сервера</string>
+    <string name="delete_server_text">Удалить сервер «%1$s» из списка? Действие нельзя отменить.</string>
     <string name="action_save">Сохранить</string>
     <string name="action_add">Добавить</string>
 

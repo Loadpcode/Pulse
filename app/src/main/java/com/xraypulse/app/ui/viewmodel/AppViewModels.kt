@@ -245,6 +245,12 @@ class ConnectViewModel(private val container: AppContainer) : ViewModel() {
         }
     }
 
+    fun deleteProfile(profileId: Long) {
+        viewModelScope.launch {
+            container.profileRepository.deleteProfile(profileId)
+        }
+    }
+
     fun deleteSubscription(subscriptionId: Long) {
         viewModelScope.launch {
             container.profileRepository.deleteSubscription(subscriptionId)

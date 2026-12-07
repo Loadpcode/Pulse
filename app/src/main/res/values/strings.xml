@@ -46,6 +46,9 @@
     <string name="msg_sub_added">Subscription synced (%1$d servers)</string>
     <string name="msg_sub_error">Subscription update failed: %1$s</string>
     <string name="action_cancel">Cancel</string>
+    <string name="action_delete_server">Delete server</string>
+    <string name="delete_server_title">Delete server</string>
+    <string name="delete_server_text">Remove &quot;%1$s&quot; from the list? This cannot be undone.</string>
     <string name="action_save">Save</string>
     <string name="action_add">Add</string>
 

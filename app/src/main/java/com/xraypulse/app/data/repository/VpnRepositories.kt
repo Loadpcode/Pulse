@@ -189,6 +189,21 @@ class ProfileRepository(
         }
     }
 
+    suspend fun deleteProfile(profileId: Long) = withContext(Dispatchers.IO) {
+        dbMutationMutex.withLock {
+            profileDao.deleteById(profileId)
+            val settings = settingsDataStore.getOnce()
+            val selected = settings.selectedProfileId
+            if (selected != null && profileDao.getById(selected) == null) {
+                settingsDataStore.setSelectedProfileId(profileDao.getAllOnce().firstOrNull()?.id)
+            }
+            val lastConnected = settings.lastConnectedProfileId
+            if (lastConnected != null && profileDao.getById(lastConnected) == null) {
+                settingsDataStore.setLastConnectedProfileId(null)
+            }
+        }
+    }
+
     private suspend fun syncSubscriptionInternal(
         subscriptionId: Long,
         url: String,
