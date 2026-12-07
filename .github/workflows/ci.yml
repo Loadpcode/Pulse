@@ -155,6 +155,14 @@ jobs:
             echo "ASSET_LIST=$ASSET_LIST" >> "$GITHUB_ENV"
           fi
 
+      - name: Upload build.log artifact (on failure)
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-log
+          path: build.log
+          retention-days: 14
+
       - name: Report run result
         if: always()
         uses: actions/github-script@v7
@@ -170,10 +178,16 @@ jobs:
             let log = '';
             try {
               const bl = fs.readFileSync('build.log', 'utf8');
-              log = bl.split('\n').slice(-200).join('\n');
-              errs = bl.split('\n')
-                .filter(l => /FAILED|error:|AssertionError|Exception|What went wrong/.test(l) && !/^\s*at /.test(l))
+              log = bl.split('\n').slice(-400).join('\n');
+              // Kotlin compiler diagnostics (e: file:...Unresolved reference...) first,
+              // then generic Gradle failure lines.
+              const kerr = bl.split('\n')
+                .filter(l => /^e: /.test(l) || /error: /.test(l))
+                .slice(0, 60).join('\n');
+              const gerr = bl.split('\n')
+                .filter(l => /FAILED|AssertionError|Exception|What went wrong/.test(l) && !/^\s*at /.test(l))
                 .slice(0, 120).join('\n');
+              errs = (kerr ? kerr + '\n\n--- Gradle failures ---\n' : '') + gerr;
             } catch (e) {}
             const failed = process.env.BUILD_FAILED === 'true' || process.env.PUBLISH_FAILED === 'true';
             const repo = context.repo;
