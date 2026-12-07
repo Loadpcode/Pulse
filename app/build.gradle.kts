@@ -7,7 +7,8 @@ plugins {
 
 android {
   namespace = "com.xraypulse.app"
-  compileSdk { version = release(36) { minorApiLevel = 1 } }
+  // Compose 1.13.x (BOM 2026.12.00) and core-ktx 1.19 require compileSdk 37.
+  compileSdk { version = release(37) }
 
   defaultConfig {
     applicationId = "com.xraypulse.app"
