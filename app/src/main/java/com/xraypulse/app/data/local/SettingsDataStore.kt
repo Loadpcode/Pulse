@@ -49,6 +49,7 @@ class SettingsDataStore(context: Context) {
         val MTU = intPreferencesKey("mtu")
         val ENABLE_IPV6 = booleanPreferencesKey("enable_ipv6")
         val ALLOW_INSECURE_GLOBAL = booleanPreferencesKey("allow_insecure_global")
+        val VERBOSE_LOGGING = booleanPreferencesKey("verbose_logging")
         val AUTO_UPDATE_SUBS = booleanPreferencesKey("auto_update_subs")
         val AUTO_UPDATE_ON_LAUNCH = booleanPreferencesKey("auto_update_on_launch")
         val AUTO_UPDATE_BY_SCHEDULE = booleanPreferencesKey("auto_update_by_schedule")
@@ -96,6 +97,7 @@ class SettingsDataStore(context: Context) {
             mtu = prefs[Keys.MTU] ?: 1500,
             enableIpv6 = prefs[Keys.ENABLE_IPV6] ?: false,
             allowInsecureGlobal = prefs[Keys.ALLOW_INSECURE_GLOBAL] ?: false,
+            verboseLogging = prefs[Keys.VERBOSE_LOGGING] ?: false,
             autoUpdateSubscriptions = prefs[Keys.AUTO_UPDATE_SUBS] ?: false,
             autoUpdateOnLaunch = prefs[Keys.AUTO_UPDATE_ON_LAUNCH] ?: false,
             autoUpdateBySchedule = prefs[Keys.AUTO_UPDATE_BY_SCHEDULE] ?: true,
@@ -178,6 +180,10 @@ class SettingsDataStore(context: Context) {
 
     suspend fun setEnableIpv6(enabled: Boolean) {
         dataStore.edit { it[Keys.ENABLE_IPV6] = enabled }
+    }
+
+    suspend fun setVerboseLogging(enabled: Boolean) {
+        dataStore.edit { it[Keys.VERBOSE_LOGGING] = enabled }
     }
 
     suspend fun setMuxSettings(enabled: Boolean, concurrency: Int, xudpConcurrency: Int) {

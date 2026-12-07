@@ -212,6 +212,7 @@ data class AppSettings(
     val mtu: Int = 1500,
     val enableIpv6: Boolean = false,
     val allowInsecureGlobal: Boolean = false,
+    val verboseLogging: Boolean = false,
     val autoUpdateSubscriptions: Boolean = false,
     val autoUpdateOnLaunch: Boolean = false,
     val autoUpdateBySchedule: Boolean = true,

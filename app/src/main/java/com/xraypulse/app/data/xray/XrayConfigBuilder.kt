@@ -21,7 +21,7 @@ object XrayConfigBuilder {
         val root = JSONObject()
 
         root.put("log", JSONObject().apply {
-            put("loglevel", "warning")
+            put("loglevel", if (settings.verboseLogging) "debug" else "warning")
         })
 
         root.put("stats", JSONObject())

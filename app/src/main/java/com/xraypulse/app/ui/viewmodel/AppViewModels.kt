@@ -441,6 +441,10 @@ class SettingsViewModel(private val container: AppContainer) : ViewModel() {
         viewModelScope.launch { container.settingsRepository.setEnableIpv6(enabled) }
     }
 
+    fun setVerboseLogging(enabled: Boolean) {
+        viewModelScope.launch { container.settingsRepository.setVerboseLogging(enabled) }
+    }
+
     fun setMuxSettings(enabled: Boolean, concurrency: Int, xudpConcurrency: Int) {
         viewModelScope.launch {
             container.settingsRepository.setMuxSettings(enabled, concurrency, xudpConcurrency)

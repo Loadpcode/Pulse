@@ -707,6 +707,7 @@ private fun XRayPulseSingleRoot(
                     onBypassLanChange = settingsViewModel::setBypassLan,
                     onMtuChange = settingsViewModel::setMtu,
                     onPreferIpv6Change = settingsViewModel::setEnableIpv6,
+                    onVerboseLogChange = settingsViewModel::setVerboseLogging,
                     onSaveAutoUpdate = settingsViewModel::setAutoUpdateSettings,
                     onOpenAppRouting = { navController.navigate(AppRoutingRoute) },
                     onBack = { navController.popBackStack() }

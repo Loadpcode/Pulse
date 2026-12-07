@@ -49,6 +49,7 @@ class XrayVpnService : VpnService() {
     private var vpnInterface: ParcelFileDescriptor? = null
     private var statsJob: Job? = null
     private var hevJob: Job? = null
+    private var xrayLogJob: Job? = null
     @Volatile
     private var intentionalStop = false
     private val queryBinder = Binder()
@@ -189,7 +190,17 @@ class XrayVpnService : VpnService() {
                 val localSecret = newLocalSecret()
                 val effectiveSocksPort = findFreePort()
                 val effectiveHttpPort = findFreePort(exclude = effectiveSocksPort)
-                val runtimeConfigJson = patchLocalInbounds(payload.configJson, effectiveSocksPort, effectiveHttpPort, localSecret)
+                // Xray core writes its error log to a per-launch file in cacheDir;
+                // the tailer below streams new lines into the app log.
+                val xrayErrorLog = File(cacheDir, "xray_error.log")
+                runCatching {
+                    xrayErrorLog.delete()
+                    xrayErrorLog.createNewFile()
+                }
+                val runtimeConfigJson = patchXrayErrorLog(
+                    patchLocalInbounds(payload.configJson, effectiveSocksPort, effectiveHttpPort, localSecret),
+                    xrayErrorLog
+                )
 
                 VpnSessionManager.setConnecting(
                     profileId = payload.profileId,
@@ -223,6 +234,8 @@ class XrayVpnService : VpnService() {
                     return@withLock
                 }
                 vpnInterface = pfd
+
+                startXrayLogTailing(xrayErrorLog)
 
                 // Xray runs purely on local SOCKS5/HTTP inbounds (tunFd = 0); hev-socks5-tunnel exclusively owns pfd.fd.
                 val coreResult = coreBridge.startCore(runtimeConfigJson, 0)
@@ -415,6 +428,72 @@ class XrayVpnService : VpnService() {
         }.getOrDefault(configJson)
     }
 
+    /**
+     * Point the Xray core "log.error" at a per-launch file in cacheDir
+     * (the same runtime-patching approach as patchLocalInbounds).
+     */
+    private fun patchXrayErrorLog(configJson: String, logFile: File): String {
+        return runCatching {
+            val root = org.json.JSONObject(configJson)
+            val log = root.optJSONObject("log") ?: org.json.JSONObject().also { root.put("log", it) }
+            log.put("error", logFile.absolutePath)
+            root.toString()
+        }.onFailure {
+            VpnSessionManager.appendLog("Failed to set Xray error log path: " + it.message)
+        }.getOrDefault(configJson)
+    }
+
+    /**
+     * While the service runs, read newly appended bytes of the Xray error log
+     * once per second and mirror them into the app log with an [xray] prefix.
+     * Volume is capped per tick and per session so debug logging cannot flood it.
+     */
+    private fun startXrayLogTailing(logFile: File) {
+        xrayLogJob?.cancel()
+        xrayLogJob = serviceScope.launch {
+            var offset = 0L
+            var totalAppendedChars = 0L
+            while (isActive) {
+                delay(1000L)
+                val appended = runCatching {
+                    if (!logFile.exists()) return@runCatching ""
+                    val length = logFile.length()
+                    if (length < offset) offset = 0L // truncated or recreated
+                    if (length == offset) return@runCatching ""
+                    val toRead = (length - offset).coerceAtMost(MAX_TAIL_CHUNK_BYTES).toInt()
+                    val bytes = ByteArray(toRead)
+                    java.io.RandomAccessFile(logFile, "r").use { raf ->
+                        raf.seek(offset)
+                        val read = raf.read(bytes)
+                        if (read <= 0) return@runCatching ""
+                        offset += read
+                        String(bytes, 0, read, Charsets.UTF_8)
+                    }
+                }.getOrDefault("")
+                if (appended.isEmpty()) continue
+                totalAppendedChars += emitXrayLogLines(appended)
+                if (totalAppendedChars > MAX_TAIL_TOTAL_BYTES) {
+                    VpnSessionManager.appendLog("[xray] log tail limit reached; tailing stopped")
+                    break
+                }
+            }
+        }
+    }
+
+    private fun emitXrayLogLines(text: String): Int {
+        val lines = text.split('\n').map { it.trim() }.filter { it.isNotEmpty() }
+        var emitted = 0
+        for (line in lines) {
+            if (emitted >= MAX_TAIL_LINES_PER_TICK) {
+                VpnSessionManager.appendLog("[xray] (" + (lines.size - emitted) + " more lines suppressed)")
+                break
+            }
+            VpnSessionManager.appendLog("[xray] " + line)
+            emitted++
+        }
+        return lines.take(emitted).sumOf { it.length }
+    }
+
     private fun writeHevTunnelConfig(payload: VpnLaunchPayload, localSecret: String): File {
         val file = File(cacheDir, "hev-socks5-tunnel.yml")
         file.writeText(buildHevTunnelConfigYaml(payload, localSecret))
@@ -491,6 +570,8 @@ class XrayVpnService : VpnService() {
     private fun tearDownTunAndEngines() {
         statsJob?.cancel()
         statsJob = null
+        xrayLogJob?.cancel()
+        xrayLogJob = null
         runCatching { TProxyService.TProxyStopService() }
         coreBridge.stopCore()
         runCatching { vpnInterface?.close() }
@@ -567,6 +648,9 @@ class XrayVpnService : VpnService() {
         const val EXTRA_PROFILE_ID = "extra_profile_id"
         private const val CHANNEL_ID = "xray_pulse_vpn_channel"
         private const val NOTIFICATION_ID = 4201
+        private const val MAX_TAIL_CHUNK_BYTES = 128L * 1024L
+        private const val MAX_TAIL_LINES_PER_TICK = 40
+        private const val MAX_TAIL_TOTAL_BYTES = 2L * 1024L * 1024L
 
         internal fun buildHevTunnelConfigYaml(payload: VpnLaunchPayload, localSecret: String = ""): String {
             val effectiveMtu = payload.mtu.coerceIn(1200, 9000)

@@ -102,6 +102,8 @@
     <string name="label_mtu_size">Размер сетевого пакета (MTU)</string>
     <string name="label_prefer_ipv6">Предпочитать IPv6</string>
     <string name="label_prefer_ipv6_desc">Использовать IPv6 для DNS и туннеля</string>
+    <string name="label_verbose_log">Подробный лог</string>
+    <string name="label_verbose_log_desc">Уровень логов Xray: debug вместо warning; ошибки ядра пишутся в журнал приложения</string>
     <string name="label_app_routing">Маршрутизация</string>
     <string name="routing_mode_only_selected">Обход</string>
     <string name="routing_mode_ignore_selected">Игнор</string>

@@ -102,6 +102,8 @@
     <string name="label_mtu_size">Network packet size (MTU)</string>
     <string name="label_prefer_ipv6">Prefer IPv6</string>
     <string name="label_prefer_ipv6_desc">Enable IPv6 DNS resolution and tunnel routing</string>
+    <string name="label_verbose_log">Verbose logging</string>
+    <string name="label_verbose_log_desc">Xray loglevel debug instead of warning; core errors are streamed into app logs</string>
     <string name="label_app_routing">App routing</string>
     <string name="routing_mode_only_selected">Bypass (proxy selected)</string>
     <string name="routing_mode_ignore_selected">Ignore (proxy all except)</string>
