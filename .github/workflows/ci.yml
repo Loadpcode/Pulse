@@ -143,6 +143,8 @@ jobs:
               upload_with_retry debug-apk "$DBG" || PUBLISHED_ALL=false
             fi
             gh release edit release-apk --notes "Обновлено: $STAMP. Коммит: $SHORT_SHA. Автоматическая release-сборка (R8 + shrink)." >/dev/null 2>&1 || true
+            # Mark the rolling release as "Latest" so it is always on top of the Releases page
+            gh release edit release-apk --latest >/dev/null 2>&1 || true
             gh release edit debug-apk --notes "Обновлено: $STAMP. Коммит: $SHORT_SHA. Автоматическая debug-сборка." >/dev/null 2>&1 || true
             if [ "$PUBLISHED_ALL" != "true" ]; then
               echo "PUBLISH_FAILED=true" >> "$GITHUB_ENV"
