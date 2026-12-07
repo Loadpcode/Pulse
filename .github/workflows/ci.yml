@@ -98,7 +98,9 @@ jobs:
         run: |
           set -o pipefail
           set +e
-          gradle --dependency-verification=off assembleDebug assembleRelease testDebugUnitTest --stacktrace 2>&1 | tee build.log
+          # --no-configuration-cache: lintVitalAnalyzeRelease (LintTool / DefaultConfigurableFileCollection)
+          # cannot be serialized to the configuration cache on AGP 9.1.1 + Gradle 9.3.1.
+          gradle --dependency-verification=off --no-configuration-cache assembleDebug assembleRelease testDebugUnitTest --stacktrace 2>&1 | tee build.log
           rc=${PIPESTATUS[0]}
           set -e
           if [ "$rc" -eq 0 ]; then
