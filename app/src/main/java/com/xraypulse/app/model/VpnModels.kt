@@ -16,7 +16,9 @@ enum class TransportType(val value: String, val displayName: String) {
     GRPC("grpc", "gRPC"),
     HTTPUPGRADE("httpupgrade", "HTTPUpgrade"),
     XHTTP("xhttp", "XHTTP"),
-    QUIC("quic", "QUIC")
+    QUIC("quic", "QUIC"),
+    KCP("kcp", "mKCP"),
+    H2("h2", "HTTP/2")
 }
 
 enum class SecurityType(val value: String, val displayName: String) {

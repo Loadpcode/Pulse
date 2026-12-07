@@ -319,9 +319,38 @@ object XrayConfigBuilder {
 
             TransportType.XHTTP -> {
                 stream.put("xhttpSettings", JSONObject().apply {
-                    put("path", profile.path.ifBlank { "/" })
+                    put("path", profile.path.ifBlank { "/") }
                     if (profile.hostHeader.isNotBlank()) {
                         put("host", profile.hostHeader)
+                    }
+                    put("mode", profile.xhttpMode.ifBlank { "auto" })
+                    val extraJson = profile.xhttpExtra.trim()
+                    if (extraJson.isNotEmpty()) {
+                        runCatching { JSONObject(extraJson) }.getOrNull()?.let { put("extra", it) }
+                    }
+                })
+            }
+
+            TransportType.KCP -> {
+                stream.put("kcpSettings", JSONObject().apply {
+                    put("mtu", 1350)
+                    put("tti", 50)
+                    put("uplinkCapacity", 12)
+                    put("downlinkCapacity", 100)
+                    put("congestion", false)
+                    put("readBufferSize", 1)
+                    put("writeBufferSize", 1)
+                    put("header", JSONObject().apply {
+                        put("type", profile.headerType.ifBlank { "none" })
+                    })
+                })
+            }
+
+            TransportType.H2 -> {
+                stream.put("httpSettings", JSONObject().apply {
+                    put("path", profile.path.ifBlank { "/" })
+                    if (profile.hostHeader.isNotBlank()) {
+                        put("host", JSONArray(listOf(profile.hostHeader)))
                     }
                 })
             }

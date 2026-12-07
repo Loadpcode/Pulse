@@ -92,14 +92,16 @@ object ShareUriParser {
     }
 
     private fun parseVless(raw: String, subscriptionId: Long?): ServerProfileEntity? {
-        val uri = URI(raw)
-        val host = uri.host ?: return null
+        val (uriPart, frag) = splitFragment(raw)
+        val uri = URI(uriPart.replace(" ", "%20"))
+        val host = uriHost(uri) ?: return null
         val port = if (uri.port > 0) uri.port else 443
         val uuid = uri.userInfo?.let { urlDecode(it) }?.takeIf { it.isNotBlank() } ?: return null
         val query = parseQueryParams(uri.rawQuery)
-        val name = uri.rawFragment?.let { urlDecode(it) }?.takeIf { it.isNotBlank() } ?: "$host:$port"
+        val name = decodeFragmentName(frag) ?: "$host:$port"
 
         val transport = mapTransport(query["type"])
+        val rawMode = query["mode"].orEmpty()
         val security = mapSecurity(query["security"])
         val allowInsecure = query["allowInsecure"] == "1" || query["allowInsecure"].equals("true", true)
 
@@ -115,7 +117,9 @@ object ShareUriParser {
             hostHeader = query["host"].orEmpty(),
             path = query["path"].orEmpty(),
             serviceName = query["serviceName"].orEmpty(),
-            grpcMode = query["mode"]?.ifBlank { "gun" } ?: "gun",
+            grpcMode = if (transport == TransportType.XHTTP) "gun" else rawMode.ifBlank { "gun" },
+            xhttpMode = if (transport == TransportType.XHTTP) rawMode else "",
+            xhttpExtra = if (transport == TransportType.XHTTP) query["extra"].orEmpty() else "",
             headerType = query["headerType"]?.ifBlank { "none" } ?: "none",
             security = security,
             sni = query["sni"].orEmpty(),
@@ -134,7 +138,7 @@ object ShareUriParser {
         val jsonText = decodeBase64Safe(encoded) ?: return null
         val json = JSONObject(jsonText)
 
-        val host = json.optString("add").takeIf { it.isNotBlank() } ?: return null
+        val host = json.optString("add").takeIf { it.isNotBlank() }?.trim('[', ']')?.takeIf { it.isNotBlank() } ?: return null
         val port = json.optString("port").toIntOrNull() ?: json.optInt("port", 443)
         val uuid = json.optString("id").takeIf { it.isNotBlank() } ?: return null
         val name = json.optString("ps").takeIf { it.isNotBlank() } ?: "$host:$port"
@@ -175,14 +179,16 @@ object ShareUriParser {
     }
 
     private fun parseTrojan(raw: String, subscriptionId: Long?): ServerProfileEntity? {
-        val uri = URI(raw)
-        val host = uri.host ?: return null
+        val (uriPart, frag) = splitFragment(raw)
+        val uri = URI(uriPart.replace(" ", "%20"))
+        val host = uriHost(uri) ?: return null
         val port = if (uri.port > 0) uri.port else 443
         val password = uri.userInfo?.let { urlDecode(it) }?.takeIf { it.isNotBlank() } ?: return null
         val query = parseQueryParams(uri.rawQuery)
-        val name = uri.rawFragment?.let { urlDecode(it) }?.takeIf { it.isNotBlank() } ?: "$host:$port"
+        val name = decodeFragmentName(frag) ?: "$host:$port"
 
         val transport = mapTransport(query["type"])
+        val rawMode = query["mode"].orEmpty()
         val security = mapSecurity(query["security"] ?: "tls")
         val allowInsecure = query["allowInsecure"] == "1" || query["allowInsecure"].equals("true", true)
 
@@ -196,7 +202,9 @@ object ShareUriParser {
             hostHeader = query["host"].orEmpty(),
             path = query["path"].orEmpty(),
             serviceName = query["serviceName"].orEmpty(),
-            grpcMode = query["mode"]?.ifBlank { "gun" } ?: "gun",
+            grpcMode = if (transport == TransportType.XHTTP) "gun" else rawMode.ifBlank { "gun" },
+            xhttpMode = if (transport == TransportType.XHTTP) rawMode else "",
+            xhttpExtra = if (transport == TransportType.XHTTP) query["extra"].orEmpty() else "",
             headerType = query["headerType"]?.ifBlank { "none" } ?: "none",
             security = security,
             sni = query["sni"]?.ifBlank { host } ?: host,
@@ -214,12 +222,13 @@ object ShareUriParser {
         val normalized = if (raw.startsWith("hy2://", true)) {
             "hysteria2://" + raw.substring(6)
         } else raw
-        val uri = URI(normalized)
-        val host = uri.host ?: return null
+        val (uriPart, frag) = splitFragment(normalized)
+        val uri = URI(uriPart.replace(" ", "%20"))
+        val host = uriHost(uri) ?: return null
         val port = if (uri.port > 0) uri.port else 443
         val auth = uri.userInfo?.let { urlDecode(it) }?.takeIf { it.isNotBlank() } ?: return null
         val query = parseQueryParams(uri.rawQuery)
-        val name = uri.rawFragment?.let { urlDecode(it) }?.takeIf { it.isNotBlank() } ?: "$host:$port"
+        val name = decodeFragmentName(frag) ?: "$host:$port"
 
         val insecure = query["insecure"] == "1" ||
             query["insecure"].equals("true", true) ||
@@ -236,8 +245,10 @@ object ShareUriParser {
             sni = query["sni"]?.ifBlank { host } ?: host,
             alpn = query["alpn"]?.ifBlank { "h3" } ?: "h3",
             allowInsecure = insecure,
-            upMbps = query["upmbps"]?.toIntOrNull() ?: 50,
-            downMbps = query["downmbps"]?.toIntOrNull() ?: 100,
+            // 0 means "not set": the config builder then omits up/down entirely
+            // and the server's own defaults apply.
+            upMbps = query["upmbps"]?.toIntOrNull() ?: 0,
+            downMbps = query["downmbps"]?.toIntOrNull() ?: 0,
             obfsType = query["obfs"].orEmpty(),
             obfsPassword = query["obfs-password"].orEmpty(),
             portHopping = query["mport"].orEmpty(),
@@ -257,6 +268,10 @@ object ShareUriParser {
             if (p.hostHeader.isNotBlank()) put("host", p.hostHeader)
             if (p.path.isNotBlank()) put("path", p.path)
             if (p.serviceName.isNotBlank()) put("serviceName", p.serviceName)
+            if (p.transport == TransportType.XHTTP) {
+                if (p.xhttpMode.isNotBlank()) put("mode", p.xhttpMode)
+                if (p.xhttpExtra.isNotBlank()) put("extra", p.xhttpExtra)
+            }
             if (p.publicKey.isNotBlank()) put("pbk", p.publicKey)
             if (p.shortId.isNotBlank()) put("sid", p.shortId)
             if (p.spiderX.isNotBlank()) put("spx", p.spiderX)
@@ -315,6 +330,22 @@ object ShareUriParser {
         return "hysteria2://${urlEncode(p.credential)}@${formatHost(p.address)}:${p.port}?${encodeQuery(params)}#${urlEncode(p.name)}"
     }
 
+    /**
+     * java.net.URI throws on raw spaces anywhere in the URI (most often in the
+     * #name fragment). Split the fragment off manually at the first '#', and
+     * percent-encode spaces in the remaining URI part.
+     */
+    private fun splitFragment(raw: String): Pair<String, String?> {
+        val idx = raw.indexOf('#')
+        return if (idx < 0) raw to null else raw.substring(0, idx) to raw.substring(idx + 1)
+    }
+
+    private fun uriHost(uri: URI): String? =
+        uri.host?.trim('[', ']')?.takeIf { it.isNotBlank() }
+
+    private fun decodeFragmentName(frag: String?): String? =
+        frag?.let { urlDecode(it) }?.trim()?.takeIf { it.isNotBlank() }
+
     private fun mapTransport(value: String?): TransportType {
         return when (value?.lowercase()) {
             "ws", "websocket" -> TransportType.WS
@@ -322,6 +353,8 @@ object ShareUriParser {
             "httpupgrade" -> TransportType.HTTPUPGRADE
             "xhttp", "splithttp" -> TransportType.XHTTP
             "quic" -> TransportType.QUIC
+            "kcp", "mkcp" -> TransportType.KCP
+            "h2", "http" -> TransportType.H2
             else -> TransportType.TCP
         }
     }

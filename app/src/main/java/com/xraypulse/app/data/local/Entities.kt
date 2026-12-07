@@ -27,6 +27,8 @@ data class ServerProfileEntity(
     val path: String = "",
     val serviceName: String = "",
     val grpcMode: String = "gun",
+    val xhttpMode: String = "auto",
+    val xhttpExtra: String = "",
     val headerType: String = "none",
     // Security
     val security: SecurityType = SecurityType.TLS,
@@ -38,8 +40,8 @@ data class ServerProfileEntity(
     val spiderX: String = "",
     val allowInsecure: Boolean = false,
     // Hysteria2 specific
-    val upMbps: Int = 50,
-    val downMbps: Int = 100,
+    val upMbps: Int = 0,
+    val downMbps: Int = 0,
     val obfsType: String = "",
     val obfsPassword: String = "",
     val portHopping: String = "",
