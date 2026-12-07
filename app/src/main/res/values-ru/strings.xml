@@ -49,6 +49,8 @@
     <string name="action_delete_server">Удалить сервер</string>
     <string name="delete_server_title">Удаление сервера</string>
     <string name="delete_server_text">Удалить сервер «%1$s» из списка? Действие нельзя отменить.</string>
+    <string name="delete_servers_title">Удаление серверов</string>
+    <string name="delete_servers_text">Удалить серверов: %1$d, из списка? Действие нельзя отменить.</string>
     <string name="action_save">Сохранить</string>
     <string name="action_add">Добавить</string>
 

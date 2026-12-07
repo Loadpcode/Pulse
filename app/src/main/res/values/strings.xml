@@ -49,6 +49,8 @@
     <string name="action_delete_server">Delete server</string>
     <string name="delete_server_title">Delete server</string>
     <string name="delete_server_text">Remove &quot;%1$s&quot; from the list? This cannot be undone.</string>
+    <string name="delete_servers_title">Delete servers</string>
+    <string name="delete_servers_text">Remove %1$d servers from the list? This cannot be undone.</string>
     <string name="action_save">Save</string>
     <string name="action_add">Add</string>
 
