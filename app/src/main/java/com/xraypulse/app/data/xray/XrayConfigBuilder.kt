@@ -319,7 +319,7 @@ object XrayConfigBuilder {
 
             TransportType.XHTTP -> {
                 stream.put("xhttpSettings", JSONObject().apply {
-                    put("path", profile.path.ifBlank { "/") }
+                    put("path", profile.path.ifBlank { "/" })
                     if (profile.hostHeader.isNotBlank()) {
                         put("host", profile.hostHeader)
                     }
