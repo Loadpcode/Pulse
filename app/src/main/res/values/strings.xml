@@ -27,6 +27,7 @@
     <string name="action_ping_servers">Ping all</string>
     <string name="error_vpn_permission_denied">VPN permission was denied by system.</string>
     <string name="error_no_profile_selected">Select or add a server profile first.</string>
+    <string name="error_no_apps_selected">No apps selected for split tunneling. Add at least one app or change the mode.</string>
     <string name="notif_channel_name">VPN Tunnel Status</string>
     <string name="notif_channel_desc">Persistent notification while XRay Pulse VPN tunnel is active</string>
     <string name="notif_connected_title">XRay Pulse • Connected</string>

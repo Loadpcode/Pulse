@@ -42,6 +42,8 @@ object VpnSessionManager {
 
     private val timeFormat = SimpleDateFormat("HH:mm:ss", Locale.US)
 
+    private val SENSITIVE_CONFIG_KEYS = setOf("id", "password", "pass", "privateKey", "psk")
+
     private val _state = MutableStateFlow(VpnSessionState())
     val state: StateFlow<VpnSessionState> = _state.asStateFlow()
 
@@ -253,7 +255,7 @@ object VpnSessionManager {
                 txBytesPerSec = 0L,
                 totalRxBytes = 0L,
                 totalTxBytes = 0L,
-                lastGeneratedConfig = configJson
+                lastGeneratedConfig = maskConfigJson(configJson)
             )
         }
         appendLog("Connecting to $profileName (${protocol.displayName} $endpoint)...")
@@ -336,7 +338,36 @@ object VpnSessionManager {
     }
 
     fun updatePreviewConfig(configJson: String) {
-        _state.update { it.copy(lastGeneratedConfig = configJson) }
+        _state.update { it.copy(lastGeneratedConfig = maskConfigJson(configJson)) }
+    }
+
+    /**
+     * The generated config is shown in the diagnostics screen; mask credential
+     * values so secrets are not readable on screen or in screenshots.
+     */
+    private fun maskConfigJson(configJson: String): String {
+        return runCatching {
+            val root = org.json.JSONObject(configJson)
+            maskSensitive(root)
+            root.toString(2)
+        }.getOrDefault(configJson)
+    }
+
+    private fun maskSensitive(node: org.json.JSONObject) {
+        val keys = node.keys().asSequence().toList()
+        for (key in keys) {
+            val value = node.opt(key)
+            when {
+                value is org.json.JSONObject -> maskSensitive(value)
+                value is org.json.JSONArray -> {
+                    for (i in 0 until value.length()) {
+                        val item = value.opt(i)
+                        if (item is org.json.JSONObject) maskSensitive(item)
+                    }
+                }
+                key in SENSITIVE_CONFIG_KEYS -> node.put(key, "\u2022\u2022\u2022")
+            }
+        }
     }
 
     fun appendLog(message: String) {

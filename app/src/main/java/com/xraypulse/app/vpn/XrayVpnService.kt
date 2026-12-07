@@ -138,8 +138,27 @@ class XrayVpnService : VpnService() {
     }
 
     override fun onDestroy() {
-        tearDownSync()
+        intentionalStop = true
+        val currentStatus = VpnSessionManager.state.value.status
+        val hadActiveSession = currentStatus != VpnStatus.ERROR && (
+            vpnInterface != null ||
+                coreBridge.isRunning() ||
+                currentStatus != VpnStatus.DISCONNECTED
+            )
+        val iface = vpnInterface
+        vpnInterface = null
+        statsJob?.cancel()
+        statsJob = null
         serviceScope.cancel()
+        // Stop engines off the main thread: core stopLoop() can block for seconds.
+        CoroutineScope(Dispatchers.IO).launch {
+            runCatching { TProxyService.TProxyStopService() }
+            coreBridge.stopCore()
+            runCatching { iface?.close() }
+            if (hadActiveSession) {
+                VpnSessionManager.setDisconnected()
+            }
+        }
         super.onDestroy()
     }
 
@@ -152,6 +171,15 @@ class XrayVpnService : VpnService() {
                 val payload = VpnLaunchStore.read(this@XrayVpnService, requestedProfileId)
                 if (payload == null) {
                     VpnSessionManager.setError(getString(R.string.error_no_profile_selected))
+                    stopSelf()
+                    return@withLock
+                }
+
+                if (payload.splitTunnelMode == SplitTunnelMode.ONLY_SELECTED &&
+                    payload.splitTunnelPackages.isEmpty()
+                ) {
+                    VpnSessionManager.setError(getString(R.string.error_no_apps_selected))
+                    stopForeground(STOP_FOREGROUND_REMOVE)
                     stopSelf()
                     return@withLock
                 }
@@ -187,7 +215,9 @@ class XrayVpnService : VpnService() {
 
                 val pfd = establishTun(payload)
                 if (pfd == null) {
-                    VpnSessionManager.setError("Failed to establish Android TUN interface.")
+                    if (VpnSessionManager.state.value.status != VpnStatus.ERROR) {
+                        VpnSessionManager.setError("Failed to establish Android TUN interface.")
+                    }
                     stopForeground(STOP_FOREGROUND_REMOVE)
                     stopSelf()
                     return@withLock
@@ -229,6 +259,19 @@ class XrayVpnService : VpnService() {
                         }
                     }
                 }
+
+                // Confirm the tunnel engine actually came up before reporting CONNECTED;
+                // TProxyStartService failures are handled asynchronously in the job above.
+                var engineReady = false
+                val engineDeadline = System.currentTimeMillis() + 2000L
+                while (System.currentTimeMillis() < engineDeadline) {
+                    if (runCatching { TProxyService.TProxyGetStats() }.getOrNull() != null) {
+                        engineReady = true
+                        break
+                    }
+                    delay(50L)
+                }
+                if (!engineReady) return@withLock
 
                 VpnSessionManager.setConnected()
                 val notifManager = getSystemService(NotificationManager::class.java)
@@ -278,12 +321,17 @@ class XrayVpnService : VpnService() {
                 }
                 SplitTunnelMode.ONLY_SELECTED -> {
                     val allowed = payload.splitTunnelPackages.filter { it != packageName }
-                    if (allowed.isEmpty()) {
-                        runCatching { builder.addDisallowedApplication(packageName) }
-                    } else {
+                    var addedCount = 0
+                    if (allowed.isNotEmpty()) {
                         allowed.forEach { pkg ->
-                            runCatching { builder.addAllowedApplication(pkg) }
+                            runCatching { builder.addAllowedApplication(pkg) }.onSuccess { addedCount++ }
                         }
+                    }
+                    if (addedCount == 0) {
+                        // Empty list or no package could be allowed: tunneling everything
+                        // in this mode would be dangerous and silent.
+                        VpnSessionManager.setError(getString(R.string.error_no_apps_selected))
+                        return@runCatching null
                     }
                 }
             }
@@ -414,24 +462,13 @@ class XrayVpnService : VpnService() {
                 if (myGeneration != tunnelGeneration.get()) return@withLock
                 tearDownTunAndEngines()
                 previousHevJobJoin()
+                // The payload holds proxy credentials; do not keep it on disk while
+                // the VPN is not running.
+                runCatching { File(filesDir, "vpn_launch_payload.json").delete() }
                 VpnSessionManager.setDisconnected()
                 stopForeground(STOP_FOREGROUND_REMOVE)
                 stopSelf()
             }
-        }
-    }
-
-    private fun tearDownSync() {
-        intentionalStop = true
-        val currentStatus = VpnSessionManager.state.value.status
-        val hadActiveSession = currentStatus != VpnStatus.ERROR && (
-            vpnInterface != null ||
-                coreBridge.isRunning() ||
-                currentStatus != VpnStatus.DISCONNECTED
-            )
-        tearDownTunAndEngines()
-        if (hadActiveSession) {
-            VpnSessionManager.setDisconnected()
         }
     }
 
