@@ -13,8 +13,9 @@ android {
     applicationId = "com.xraypulse.app"
     minSdk = 24
     targetSdk = 36
-    versionCode = 1
-    versionName = "1.0"
+    // One versionCode per CI run: every build installs as an update.
+    versionCode = (System.getenv("GITHUB_RUN_NUMBER") ?: "1").toIntOrNull() ?: 1
+    versionName = "1." + ((System.getenv("GITHUB_RUN_NUMBER") ?: "1").toIntOrNull() ?: 1)
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }

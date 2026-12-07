@@ -38,6 +38,7 @@ import org.amnezia.awg.hevtunnel.TProxyService
 import java.io.File
 import java.net.InetSocketAddress
 import java.net.Socket
+import java.security.SecureRandom
 import java.util.concurrent.atomic.AtomicLong
 
 class XrayVpnService : VpnService() {
@@ -110,6 +111,14 @@ class XrayVpnService : VpnService() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        // Enter foreground synchronously: startForegroundService() requires
+        // startForeground() even when the launch payload is missing/unreadable.
+        startForegroundWithType(
+            buildNotification(
+                title = getString(R.string.notif_connecting_title),
+                subtitle = getString(R.string.app_name)
+            )
+        )
         when (intent?.action) {
             ACTION_STOP -> {
                 stopVpnTunnel()
@@ -147,6 +156,13 @@ class XrayVpnService : VpnService() {
                     return@withLock
                 }
 
+                // Random per-launch local credentials and ports: without auth any app
+                // on the device could use our loopback SOCKS/HTTP proxies.
+                val localSecret = newLocalSecret()
+                val effectiveSocksPort = 20000 + SecureRandom().nextInt(20000)
+                val effectiveHttpPort = effectiveSocksPort + 1
+                val runtimeConfigJson = patchLocalInbounds(payload.configJson, effectiveSocksPort, effectiveHttpPort, localSecret)
+
                 VpnSessionManager.setConnecting(
                     profileId = payload.profileId,
                     profileName = payload.profileName,
@@ -179,7 +195,7 @@ class XrayVpnService : VpnService() {
                 vpnInterface = pfd
 
                 // Xray runs purely on local SOCKS5/HTTP inbounds (tunFd = 0); hev-socks5-tunnel exclusively owns pfd.fd.
-                val coreResult = coreBridge.startCore(payload.configJson, 0)
+                val coreResult = coreBridge.startCore(runtimeConfigJson, 0)
                 if (coreResult.isFailure) {
                     val msg = coreResult.exceptionOrNull()?.message ?: "Xray-core startup failed"
                     VpnSessionManager.setError(msg)
@@ -189,7 +205,6 @@ class XrayVpnService : VpnService() {
                     return@withLock
                 }
 
-                val effectiveSocksPort = payload.socksPort.coerceIn(1024, 65535)
                 waitForLocalSocksPort(effectiveSocksPort)
 
                 if (myGeneration != tunnelGeneration.get()) {
@@ -197,7 +212,7 @@ class XrayVpnService : VpnService() {
                     return@withLock
                 }
 
-                val hevConfigFile = writeHevTunnelConfig(payload)
+                val hevConfigFile = writeHevTunnelConfig(payload, localSecret)
                 hevJob = serviceScope.launch {
                     runCatching {
                         VpnSessionManager.appendLog(
@@ -244,10 +259,10 @@ class XrayVpnService : VpnService() {
                 builder.addDnsServer(payload.secondaryDns)
             }
 
-            if (payload.enableIpv6) {
-                builder.addAddress("fd00::1", 126)
-                builder.addRoute("::", 0)
-            }
+            // Always route IPv6 into the TUN as well: leaving ::/0 unrouted lets
+            // apps bypass the tunnel over IPv6 (IPv6 leak).
+            builder.addAddress("fd00::1", 126)
+            builder.addRoute("::", 0)
 
             when (payload.splitTunnelMode) {
                 SplitTunnelMode.DISABLED -> {
@@ -303,7 +318,40 @@ class XrayVpnService : VpnService() {
         }
     }
 
-    private fun writeHevTunnelConfig(payload: VpnLaunchPayload): File {
+    private fun newLocalSecret(): String {
+        val bytes = ByteArray(24)
+        SecureRandom().nextBytes(bytes)
+        val sb = StringBuilder(48)
+        for (b in bytes) sb.append("%02x".format(b))
+        return sb.toString()
+    }
+
+    private fun patchLocalInbounds(configJson: String, socksPort: Int, httpPort: Int, secret: String): String {
+        return runCatching {
+            val root = org.json.JSONObject(configJson)
+            val inbounds = root.optJSONArray("inbounds") ?: return configJson
+            for (i in 0 until inbounds.length()) {
+                val inbound = inbounds.getJSONObject(i)
+                val settings = inbound.optJSONObject("settings") ?: continue
+                when (inbound.optString("tag")) {
+                    "socks" -> {
+                        inbound.put("port", socksPort)
+                        settings.put("auth", "password")
+                        settings.put("accounts", org.json.JSONArray().put(org.json.JSONObject().put("user", "pulse").put("pass", secret)))
+                    }
+                    "http" -> {
+                        inbound.put("port", httpPort)
+                        settings.put("accounts", org.json.JSONArray().put(org.json.JSONObject().put("user", "pulse").put("pass", secret)))
+                    }
+                }
+            }
+            root.toString()
+        }.onFailure {
+            VpnSessionManager.appendLog("Failed to apply local inbound auth: " + it.message)
+        }.getOrDefault(configJson)
+    }
+
+    private fun writeHevTunnelConfig(payload: VpnLaunchPayload, localSecret: String): File {
         val file = File(cacheDir, "hev-socks5-tunnel.yml")
         file.writeText(buildHevTunnelConfigYaml(payload))
         return file
@@ -467,19 +515,21 @@ class XrayVpnService : VpnService() {
         private const val CHANNEL_ID = "xray_pulse_vpn_channel"
         private const val NOTIFICATION_ID = 4201
 
-        internal fun buildHevTunnelConfigYaml(payload: VpnLaunchPayload): String {
+        internal fun buildHevTunnelConfigYaml(payload: VpnLaunchPayload, localSecret: String = ""): String {
             val effectiveMtu = payload.mtu.coerceIn(1200, 9000)
             val effectiveSocksPort = payload.socksPort.coerceIn(1024, 65535)
             return buildString {
                 appendLine("tunnel:")
                 appendLine("  mtu: $effectiveMtu")
                 appendLine("  ipv4: 198.18.0.1")
-                if (payload.enableIpv6) {
-                    appendLine("  ipv6: 'fd00::1'")
-                }
+                appendLine("  ipv6: 'fd00::1'")
                 appendLine("socks5:")
                 appendLine("  port: $effectiveSocksPort")
                 appendLine("  address: 127.0.0.1")
+                if (localSecret.isNotBlank()) {
+                    appendLine("  username: pulse")
+                    appendLine("  password: $localSecret")
+                }
                 appendLine("  udp: 'udp'")
                 appendLine("misc:")
                 appendLine("  task-stack-size: 81920")

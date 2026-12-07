@@ -187,7 +187,8 @@ class VpnCoreConfigTests {
             payload.copy(enableIpv6 = false, socksPort = 0)
         )
         val ipv4Lines = ipv4OnlyYaml.lines()
-        assertTrue(ipv4Lines.none { it.contains("ipv6:") })
+        // IPv6 is always routed into the TUN to prevent IPv6 leaks
+        assertTrue(ipv4Lines.contains("  ipv6: 'fd00::1'"))
         assertTrue(ipv4Lines.contains("  port: 1024"))
         assertTrue(ipv4Lines.contains("  address: 127.0.0.1"))
     }

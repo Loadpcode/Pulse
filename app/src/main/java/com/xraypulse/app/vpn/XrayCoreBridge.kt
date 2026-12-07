@@ -39,7 +39,9 @@ class XrayCoreBridge(private val context: Context) {
                 initialized = true
                 VpnSessionManager.appendLog("Initialized $cleanVersion")
             }.onFailure { err ->
-                VpnSessionManager.appendLog("Core init warning: ${err.message}")
+                val msg = "Core init failed: " + err.message
+                VpnSessionManager.appendLog(msg)
+                VpnSessionManager.setError(msg)
             }
         }
     }
@@ -126,12 +128,18 @@ class XrayCoreBridge(private val context: Context) {
 
     private fun extractAssetIfMissing(assetName: String, target: File) {
         if (target.exists() && target.length() > 0L) return
-        runCatching {
+        try {
             context.assets.open(assetName).use { input ->
                 target.outputStream().use { output ->
                     input.copyTo(output)
                 }
             }
+            if (target.length() <= 0L) throw java.io.IOException("extracted file is empty")
+        } catch (err: Exception) {
+            target.delete()
+            // Do not swallow: missing geoip/geosite breaks routing rules (geoip:private,
+            // geoip:ru) and the core fails to start with an unclear error.
+            throw java.io.IOException("Failed to extract $assetName from assets: " + err.message)
         }
     }
 
