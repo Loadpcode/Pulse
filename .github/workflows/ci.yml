@@ -30,8 +30,16 @@ jobs:
         with:
           gradle-version: '9.3.1'
 
+      - name: Download geoip/geosite databases
+        run: |
+          mkdir -p app/src/main/assets
+          curl -fL --retry 3 --retry-delay 5 -o app/src/main/assets/geoip.dat \
+            https://github.com/Loyalsoldier/v2ray-rules-dat/releases/latest/download/geoip.dat
+          curl -fL --retry 3 --retry-delay 5 -o app/src/main/assets/geosite.dat \
+            https://github.com/Loyalsoldier/v2ray-rules-dat/releases/latest/download/geosite.dat
+          ls -la app/src/main/assets
+
       - name: Restore debug keystore
-        id: keystore
         uses: actions/cache@v4
         with:
           path: debug.keystore
@@ -47,15 +55,23 @@ jobs:
               -dname "CN=Android Debug,O=Android,C=US"
           fi
 
-      - name: Restore release keystore
-        id: relkeystore
+      - name: Decode release keystore from secrets (if provided)
+        env:
+          RELEASE_KEYSTORE_BASE64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
+        run: |
+          if [ -n "$RELEASE_KEYSTORE_BASE64" ]; then
+            echo "$RELEASE_KEYSTORE_BASE64" | base64 -d > my-upload-key.jks
+            echo "Release keystore taken from repository secrets"
+          fi
+
+      - name: Restore release keystore (cache fallback)
         uses: actions/cache@v4
         with:
           path: my-upload-key.jks
           key: release-keystore-v1
         continue-on-error: true
 
-      - name: Generate release keystore if missing
+      - name: Generate release keystore if missing (fallback)
         run: |
           if [ ! -f my-upload-key.jks ]; then
             keytool -genkeypair -v -keystore my-upload-key.jks \
@@ -66,8 +82,8 @@ jobs:
 
       - name: Build and test
         env:
-          STORE_PASSWORD: android
-          KEY_PASSWORD: android
+          STORE_PASSWORD: ${{ secrets.STORE_PASSWORD || 'android' }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD || 'android' }}
         run: |
           set -o pipefail
           set +e
@@ -81,7 +97,7 @@ jobs:
             exit 1
           fi
 
-      - name: Upload APK to release
+      - name: Upload APK to release (rolling tags)
         if: always()
         env:
           GH_TOKEN: ${{ github.token }}
@@ -105,39 +121,38 @@ jobs:
             PUBLISHED_ALL=true
             STAMP=$(date -u "+%Y-%m-%d %H:%M UTC")
             SHORT_SHA="${GITHUB_SHA:0:8}"
-            if [ -n "${REL}" ]; then
-              gh release view release-apk >/dev/null 2>&1 || gh release create release-apk --title "Release APK (latest)" --notes "Автоматическая release-сборка (R8 + shrink) последнего коммита main"
-              upload_with_retry release-apk "${REL}" || PUBLISHED_ALL=false
+            if [ -n "$REL" ]; then
+              gh release view release-apk >/dev/null 2>&1 || gh release create release-apk --title "Release APK (latest)" --notes "Автоматическая release-сборка последнего коммита main"
+              upload_with_retry release-apk "$REL" || PUBLISHED_ALL=false
             fi
-            if [ -n "${DBG}" ]; then
+            if [ -n "$DBG" ]; then
               gh release view debug-apk >/dev/null 2>&1 || gh release create debug-apk --title "Debug APK (latest)" --notes "Автоматическая debug-сборка последнего коммита main"
-              upload_with_retry debug-apk "${DBG}" || PUBLISHED_ALL=false
+              upload_with_retry debug-apk "$DBG" || PUBLISHED_ALL=false
             fi
-            gh release edit release-apk --notes "Обновлено: ${STAMP}. Коммит: ${SHORT_SHA}. Автоматическая release-сборка (R8 + shrink)." >/dev/null 2>&1 || true
-            gh release edit debug-apk --notes "Обновлено: ${STAMP}. Коммит: ${SHORT_SHA}. Автоматическая debug-сборка." >/dev/null 2>&1 || true
-            if [ "${PUBLISHED_ALL}" = "true" ]; then
-              VER_TAG="v1.0-build-${GITHUB_RUN_NUMBER}"
-              gh release view "${VER_TAG}" >/dev/null 2>&1 || gh release create "${VER_TAG}" --title "XRay Pulse, сборка ${GITHUB_RUN_NUMBER}" --notes "Новый релиз от ${STAMP}. Коммит: ${SHORT_SHA}. Версия 1.0."
-              upload_with_retry "${VER_TAG}" "${REL}" || PUBLISHED_ALL=false
-              upload_with_retry "${VER_TAG}" "${DBG}" || PUBLISHED_ALL=false
-              echo "VER_TAG=${VER_TAG}" >> "$GITHUB_ENV"
-              echo "PUBLISH_FAILED=false" >> "$GITHUB_ENV"
-              ASSET_LIST=$( (gh release view "${VER_TAG}" --json assets -q '.assets[] | .name + " " + (.size|tostring) + " bytes"' 2>/dev/null; gh release view release-apk --json assets -q '.assets[] | .name + " " + (.size|tostring) + " bytes"' 2>/dev/null; gh release view debug-apk --json assets -q '.assets[] | .name + " " + (.size|tostring) + " bytes"' 2>/dev/null) | tr '\n' ';')
-              echo "ASSET_LIST=${ASSET_LIST}" >> "$GITHUB_ENV"
-            else
+            gh release edit release-apk --notes "Обновлено: $STAMP. Коммит: $SHORT_SHA. Автоматическая release-сборка (R8 + shrink)." >/dev/null 2>&1 || true
+            gh release edit debug-apk --notes "Обновлено: $STAMP. Коммит: $SHORT_SHA. Автоматическая debug-сборка." >/dev/null 2>&1 || true
+            if [ "$PUBLISHED_ALL" != "true" ]; then
               echo "PUBLISH_FAILED=true" >> "$GITHUB_ENV"
               exit 1
             fi
+            echo "PUBLISH_FAILED=false" >> "$GITHUB_ENV"
+            ASSET_LIST=$( (gh release view release-apk --json assets -q '.assets[] | .name + " " + (.size|tostring) + " bytes"' 2>/dev/null; gh release view debug-apk --json assets -q '.assets[] | .name + " " + (.size|tostring) + " bytes"' 2>/dev/null) | tr '\n' ';')
+            echo "ASSET_LIST=$ASSET_LIST" >> "$GITHUB_ENV"
           fi
 
-      - name: Report run result to issues
+      - name: Report run result
         if: always()
         uses: actions/github-script@v7
+        env:
+          BUILD_FAILED: ${{ env.BUILD_FAILED }}
+          PUBLISH_FAILED: ${{ env.PUBLISH_FAILED }}
+          ASSET_LIST: ${{ env.ASSET_LIST }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         with:
           script: |
             const fs = require('fs');
-            let log = '';
             let errs = '';
+            let log = '';
             try {
               const bl = fs.readFileSync('build.log', 'utf8');
               log = bl.split('\n').slice(-200).join('\n');
@@ -145,20 +160,28 @@ jobs:
                 .filter(l => /FAILED|error:|AssertionError|Exception|What went wrong/.test(l) && !/^\s*at /.test(l))
                 .slice(0, 120).join('\n');
             } catch (e) {}
-            const buildFailed = '${{ env.BUILD_FAILED }}' === 'true';
-            const publishFailed = '${{ env.PUBLISH_FAILED }}' === 'true';
-            const isFailed = buildFailed || publishFailed;
-            const verdict = buildFailed ? 'сборка/тесты упали' : (publishFailed ? 'сборка прошла, публикация APK упала' : 'всё успешно');
-            await github.rest.issues.create({
-              owner: context.repo.owner,
-              repo: context.repo.repo,
-              title: (isFailed ? 'CI failure on ' : 'CI success on ') + context.sha.slice(0, 8),
-              body: 'Итог: ' + verdict
-                + '\nRun: ' + context.serverUrl + '/' + context.repo.owner + '/' + context.repo.repo
-                + '/actions/runs/' + context.runId
-                + '\nRelease: ' + context.serverUrl + '/' + context.repo.owner + '/' + context.repo.repo + '/releases/tag/debug-apk'
-                + '\nFiles: ' + '${{ env.ASSET_LIST }}'
-                + '\nНовый релиз: ' + context.serverUrl + '/' + context.repo.owner + '/' + context.repo.repo + '/releases/tag/' + '${{ env.VER_TAG }}'
-                + '\n\nОшибки (FAILED задачи и строки e:):\n\n```\n' + errs + '\n```'
-                + '\n\nХвост лога Gradle:\n\n```\n' + log + '\n```'
-            });
+            const failed = process.env.BUILD_FAILED === 'true' || process.env.PUBLISH_FAILED === 'true';
+            const repo = context.repo;
+            const runUrl = process.env.RUN_URL;
+            const base = 'Итог: ' + (failed ? 'СБОЙ' : 'успешно')
+              + '\nRun: ' + runUrl
+              + '\nCommit: ' + context.sha.slice(0, 8)
+              + '\nRelease: ' + context.serverUrl + '/' + context.repo.owner + '/' + context.repo.repo + '/releases/tag/release-apk'
+              + '\nFiles: ' + (process.env.ASSET_LIST || '');
+            if (failed) {
+              await github.rest.issues.create({
+                ...repo,
+                title: 'CI failure on ' + context.sha.slice(0, 8),
+                body: base + '\n\nОшибки:\n\n```\n' + errs + '\n```' + '\n\nХвост лога Gradle:\n\n```\n' + log + '\n```'
+              });
+            } else {
+              const title = 'CI status (последний успешный запуск)';
+              const res = await github.rest.issues.listForRepo({ ...repo, state: 'open', per_page: 100 });
+              const existing = res.data.find(i => i.title === title);
+              const body = base + '\n\nОбновлено: ' + new Date().toISOString();
+              if (existing) {
+                await github.rest.issues.update({ ...repo, issue_number: existing.number, title, body });
+              } else {
+                await github.rest.issues.create({ ...repo, title, body });
+              }
+            }
