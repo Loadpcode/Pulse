@@ -1098,7 +1098,7 @@ private fun SubscriptionCardWindow(
                                 },
                                 modifier = Modifier.testTag("sub_menu_share_servers_${subscription?.id ?: "local"}")
                             )
-                            if (subscription == null) {
+                                if (subscription == null) {
                                     DropdownMenuItem(
                                         text = {
                                             Text(
