@@ -418,6 +418,7 @@ class SettingsRepository(private val dataStore: SettingsDataStore) {
     suspend fun setBypassLan(bypass: Boolean) = dataStore.setBypassLan(bypass)
     suspend fun setMtu(mtu: Int) = dataStore.setMtu(mtu)
     suspend fun setEnableIpv6(enabled: Boolean) = dataStore.setEnableIpv6(enabled)
+    suspend fun setVerboseLogging(enabled: Boolean) = dataStore.setVerboseLogging(enabled)
     suspend fun setMuxSettings(enabled: Boolean, concurrency: Int, xudpConcurrency: Int) =
         dataStore.setMuxSettings(enabled, concurrency, xudpConcurrency)
     suspend fun setFragmentSettings(

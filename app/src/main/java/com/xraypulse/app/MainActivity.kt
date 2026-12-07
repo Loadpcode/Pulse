@@ -588,7 +588,7 @@ private fun XRayPulseSingleRoot(
                     },
                     onRenameSubscription = connectViewModel::renameSubscription,
                     onDeleteSubscription = connectViewModel::deleteSubscription,
-        onDeleteProfile = connectViewModel::deleteProfile,
+        onDeleteProfile = { connectViewModel.deleteProfile(it.id) },
                     onPingProfile = connectViewModel::testProfilePing,
                     onPingSubscription = connectViewModel::testSubscriptionPing,
                     onImportClipboard = {
@@ -646,6 +646,7 @@ private fun XRayPulseSingleRoot(
                     onBypassLanChange = settingsViewModel::setBypassLan,
                     onMtuChange = settingsViewModel::setMtu,
                     onPreferIpv6Change = settingsViewModel::setEnableIpv6,
+                    onVerboseLogChange = settingsViewModel::setVerboseLogging,
                     onSaveAutoUpdate = settingsViewModel::setAutoUpdateSettings,
                     onEnsureAppsLoaded = settingsViewModel::ensureAppsLoaded,
                     onSplitModeChange = settingsViewModel::setSplitTunnelMode,
