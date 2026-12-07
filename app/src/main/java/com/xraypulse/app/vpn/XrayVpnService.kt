@@ -187,8 +187,8 @@ class XrayVpnService : VpnService() {
                 // Random per-launch local credentials and ports: without auth any app
                 // on the device could use our loopback SOCKS/HTTP proxies.
                 val localSecret = newLocalSecret()
-                val effectiveSocksPort = 20000 + SecureRandom().nextInt(20000)
-                val effectiveHttpPort = effectiveSocksPort + 1
+                val effectiveSocksPort = findFreePort()
+                val effectiveHttpPort = findFreePort(exclude = effectiveSocksPort)
                 val runtimeConfigJson = patchLocalInbounds(payload.configJson, effectiveSocksPort, effectiveHttpPort, localSecret)
 
                 VpnSessionManager.setConnecting(
@@ -242,7 +242,7 @@ class XrayVpnService : VpnService() {
                     return@withLock
                 }
 
-                val hevConfigFile = writeHevTunnelConfig(payload, localSecret)
+                val hevConfigFile = writeHevTunnelConfig(payload.copy(socksPort = effectiveSocksPort), localSecret)
                 hevJob = serviceScope.launch {
                     runCatching {
                         VpnSessionManager.appendLog(
@@ -366,6 +366,22 @@ class XrayVpnService : VpnService() {
         }
     }
 
+    /**
+     * Ask the kernel for a free ephemeral port instead of guessing, so we can
+     * never collide with another app's listener. Retried if it clashes with
+     * the already-picked SOCKS port.
+     */
+    private fun findFreePort(exclude: Int = -1): Int {
+        repeat(10) {
+            val socket = java.net.ServerSocket(0)
+            val port = socket.localPort
+            runCatching { socket.close() }
+            if (port > 0 && port != exclude) return port
+        }
+        // Extremely unlikely fallback.
+        return 20000 + SecureRandom().nextInt(20000)
+    }
+
     private fun newLocalSecret(): String {
         val bytes = ByteArray(24)
         SecureRandom().nextBytes(bytes)
@@ -401,7 +417,7 @@ class XrayVpnService : VpnService() {
 
     private fun writeHevTunnelConfig(payload: VpnLaunchPayload, localSecret: String): File {
         val file = File(cacheDir, "hev-socks5-tunnel.yml")
-        file.writeText(buildHevTunnelConfigYaml(payload))
+        file.writeText(buildHevTunnelConfigYaml(payload, localSecret))
         return file
     }
 

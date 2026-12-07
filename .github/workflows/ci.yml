@@ -38,7 +38,7 @@ jobs:
             GENERATED=true
           fi
           if [ ! -f gradle/verification-metadata.xml ]; then
-            gradle --write-verification-metadata sha256
+            gradle --write-verification-metadata sha256 assembleDebug assembleRelease testDebugUnitTest
             GENERATED=true
           fi
           if [ "$GENERATED" = "true" ]; then
@@ -49,13 +49,17 @@ jobs:
             git push
           fi
 
-      - name: Download geoip/geosite databases
+      - name: Download geoip/geosite databases (pinned version + checksum)
+        env:
+          GEO_VERSION: "202612062204"
         run: |
           mkdir -p app/src/main/assets
-          curl -fL --retry 3 --retry-delay 5 -o app/src/main/assets/geoip.dat \
-            https://github.com/Loyalsoldier/v2ray-rules-dat/releases/latest/download/geoip.dat
-          curl -fL --retry 3 --retry-delay 5 -o app/src/main/assets/geosite.dat \
-            https://github.com/Loyalsoldier/v2ray-rules-dat/releases/latest/download/geosite.dat
+          BASE="https://github.com/Loyalsoldier/v2ray-rules-dat/releases/download/${GEO_VERSION}"
+          for name in geoip geosite; do
+            curl -fL --retry 3 --retry-delay 5 -o "app/src/main/assets/$name.dat" "$BASE/$name.dat"
+            curl -fL --retry 3 --retry-delay 5 -o "/tmp/$name.dat.sha256sum" "$BASE/$name.dat.sha256sum"
+            (cd app/src/main/assets && sha256sum -c "/tmp/$name.dat.sha256sum")
+          done
           ls -la app/src/main/assets
 
       - name: Restore debug keystore

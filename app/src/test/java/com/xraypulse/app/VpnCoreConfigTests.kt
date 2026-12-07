@@ -194,6 +194,41 @@ class VpnCoreConfigTests {
     }
 
     @Test
+    fun `hev yaml applies runtime port and local secret credentials`() {
+        val payload = com.xraypulse.app.vpn.VpnLaunchPayload(
+            profileId = 1L,
+            profileName = "Test",
+            protocol = VpnProtocol.VLESS,
+            endpoint = "example.com:443",
+            configJson = "{}",
+            primaryDns = "1.1.1.1",
+            secondaryDns = "8.8.8.8",
+            socksPort = 10808,
+            mtu = 1500,
+            enableIpv6 = true,
+            splitTunnelMode = com.xraypulse.app.model.SplitTunnelMode.DISABLED,
+            splitTunnelPackages = emptySet()
+        )
+
+        // Runtime port and credentials must reach the hev config
+        val withSecret = com.xraypulse.app.vpn.XrayVpnService.buildHevTunnelConfigYaml(
+            payload.copy(socksPort = 24567),
+            "abc123secret"
+        )
+        assertTrue(withSecret.contains("  port: 24567"))
+        assertTrue(withSecret.contains("  username: pulse"))
+        assertTrue(withSecret.contains("  password: abc123secret"))
+
+        // Empty secret -> no credentials in yaml, port still applied
+        val noSecret = com.xraypulse.app.vpn.XrayVpnService.buildHevTunnelConfigYaml(
+            payload.copy(socksPort = 24567),
+            ""
+        )
+        assertTrue(noSecret.contains("  port: 24567"))
+        assertTrue(noSecret.lines().none { it.contains("username:") })
+    }
+
+    @Test
     fun `vpn launch store respects expected profile id`() {
         val context = androidx.test.core.app.ApplicationProvider.getApplicationContext<android.content.Context>()
         val profile = com.xraypulse.app.data.local.ServerProfileEntity(
