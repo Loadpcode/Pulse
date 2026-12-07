@@ -25,6 +25,8 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -43,9 +45,16 @@ class XrayQuickSettingsTileService : TileService() {
         VpnSessionManager.syncFromRunningService(this)
         listeningJob?.cancel()
         listeningJob = serviceScope.launch {
-            VpnSessionManager.state.collectLatest { session ->
-                updateTileForSession(session)
-            }
+            // The tile only reflects status + profile name: traffic updates (1/sec)
+            // must not trigger profile DB lookups on every tick.
+            VpnSessionManager.state
+                .map { session -> session.status to session.activeProfileName }
+                .distinctUntilChanged()
+                .collectLatest { (status, profileName) ->
+                    updateTileForSession(
+                        VpnSessionState(status = status, activeProfileName = profileName)
+                    )
+                }
         }
     }
 

@@ -36,6 +36,11 @@ class ProfileRepository(
 ) {
     private val syncMutex = Mutex()
     private val dbMutationMutex = Mutex()
+
+    private companion object {
+        // Hard cap so a broken/huge subscription URL cannot exhaust memory.
+        const val MAX_SUBSCRIPTION_BYTES: Long = 5L * 1024 * 1024
+    }
     private val httpClient by lazy {
         OkHttpClient.Builder()
             .connectTimeout(15, TimeUnit.SECONDS)
@@ -201,7 +206,25 @@ class ProfileRepository(
             if (!response.isSuccessful) {
                 error("HTTP ${response.code}")
             }
-            val body = response.body?.string().orEmpty()
+            val contentLength = response.body?.contentLength() ?: -1L
+            require(contentLength <= MAX_SUBSCRIPTION_BYTES) {
+                "Subscription too large: " + contentLength + " bytes (limit " + MAX_SUBSCRIPTION_BYTES + " bytes)"
+            }
+            val body = response.body?.byteStream()?.use { input ->
+                val reader = java.io.BufferedReader(java.io.InputStreamReader(input, Charsets.UTF_8))
+                val sb = StringBuilder()
+                val buf = CharArray(8192)
+                var read: Int
+                var total = 0
+                while (reader.read(buf).also { read = it } >= 0) {
+                    total += read
+                    if (total > MAX_SUBSCRIPTION_BYTES) {
+                        error("Subscription exceeds the 5 MB limit")
+                    }
+                    sb.append(buf, 0, read)
+                }
+                sb.toString()
+            }.orEmpty()
             val profiles = ShareUriParser.parseBulk(body, subscriptionId = subscriptionId)
             val userInfo = parseSubscriptionUserInfo(response.header("Subscription-Userinfo"))
             val rawTitleHeader = response.header("Profile-Title")?.trim()

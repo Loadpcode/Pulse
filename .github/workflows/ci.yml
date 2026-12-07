@@ -30,6 +30,25 @@ jobs:
         with:
           gradle-version: '9.3.1'
 
+      - name: Generate Gradle wrapper and dependency verification metadata (once)
+        run: |
+          GENERATED=false
+          if [ ! -f gradlew ]; then
+            gradle wrapper --gradle-version 9.3.1 --distribution-type bin
+            GENERATED=true
+          fi
+          if [ ! -f gradle/verification-metadata.xml ]; then
+            gradle --write-verification-metadata sha256
+            GENERATED=true
+          fi
+          if [ "$GENERATED" = "true" ]; then
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git add gradlew gradlew.bat gradle/wrapper gradle/verification-metadata.xml
+            git commit -m "Add Gradle wrapper + dependency verification metadata [skip ci]"
+            git push
+          fi
+
       - name: Download geoip/geosite databases
         run: |
           mkdir -p app/src/main/assets
@@ -42,14 +61,15 @@ jobs:
       - name: Restore debug keystore
         uses: actions/cache@v4
         with:
-          path: debug.keystore
-          key: debug-keystore-v1
+          path: ~/.android/debug.keystore
+          key: debug-keystore-v2
         continue-on-error: true
 
       - name: Generate debug keystore if missing
         run: |
-          if [ ! -f debug.keystore ]; then
-            keytool -genkeypair -v -keystore debug.keystore \
+          mkdir -p ~/.android
+          if [ ! -f ~/.android/debug.keystore ]; then
+            keytool -genkeypair -v -keystore ~/.android/debug.keystore \
               -storepass android -alias androiddebugkey -keypass android \
               -keyalg RSA -keysize 2048 -validity 10000 \
               -dname "CN=Android Debug,O=Android,C=US"
