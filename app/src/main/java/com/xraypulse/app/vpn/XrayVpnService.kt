@@ -114,12 +114,22 @@ class XrayVpnService : VpnService() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         // Enter foreground synchronously: startForegroundService() requires
         // startForeground() even when the launch payload is missing/unreadable.
-        startForegroundWithType(
-            buildNotification(
-                title = getString(R.string.notif_connecting_title),
-                subtitle = getString(R.string.app_name)
+        if (intent?.action == ACTION_STOP) {
+            // Show "Disconnecting" right away instead of a second of "Connecting".
+            startForegroundWithType(
+                buildNotification(
+                    title = getString(R.string.notif_disconnecting_title),
+                    subtitle = getString(R.string.app_name)
+                )
             )
-        )
+        } else {
+            startForegroundWithType(
+                buildNotification(
+                    title = getString(R.string.notif_connecting_title),
+                    subtitle = getString(R.string.app_name)
+                )
+            )
+        }
         when (intent?.action) {
             ACTION_STOP -> {
                 stopVpnTunnel()
