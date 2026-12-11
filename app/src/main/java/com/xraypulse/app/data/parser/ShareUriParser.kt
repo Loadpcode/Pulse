@@ -96,7 +96,7 @@ object ShareUriParser {
         val uri = URI(uriPart.replace(" ", "%20"))
         val host = uriHost(uri) ?: return null
         val port = if (uri.port > 0) uri.port else 443
-        val uuid = uri.userInfo?.let { urlDecode(it) }?.takeIf { it.isNotBlank() } ?: return null
+        val uuid = decodeUserInfo(uri.rawUserInfo) ?: return null
         val query = parseQueryParams(uri.rawQuery)
         val name = decodeFragmentName(frag) ?: "$host:$port"
 
@@ -199,7 +199,7 @@ object ShareUriParser {
         val uri = URI(uriPart.replace(" ", "%20"))
         val host = uriHost(uri) ?: return null
         val port = if (uri.port > 0) uri.port else 443
-        val password = uri.userInfo?.let { urlDecode(it) }?.takeIf { it.isNotBlank() } ?: return null
+        val password = decodeUserInfo(uri.rawUserInfo) ?: return null
         val query = parseQueryParams(uri.rawQuery)
         val name = decodeFragmentName(frag) ?: "$host:$port"
 
@@ -250,7 +250,7 @@ object ShareUriParser {
         val uri = URI(uriPart.replace(" ", "%20"))
         val host = uriHost(uri) ?: return null
         val port = if (uri.port > 0) uri.port else 443
-        val auth = uri.userInfo?.let { urlDecode(it) }?.takeIf { it.isNotBlank() } ?: return null
+        val auth = decodeUserInfo(uri.rawUserInfo) ?: return null
         val query = parseQueryParams(uri.rawQuery)
         val name = decodeFragmentName(frag) ?: "$host:$port"
 
@@ -369,6 +369,37 @@ object ShareUriParser {
 
     private fun decodeFragmentName(frag: String?): String? =
         frag?.let { urlDecode(it) }?.trim()?.takeIf { it.isNotBlank() }
+
+    /**
+     * Decodes the credential part of a share URI exactly once.
+     *
+     * Uses [URI.rawUserInfo] (still percent-encoded) instead of [URI.userInfo]
+     * (already decoded by java.net.URI), so a "%25" in the source is never
+     * decoded twice, and unlike URLDecoder it does NOT turn "+" into a space
+     * (credentials legitimately contain literal plus signs).
+     */
+    private fun decodeUserInfo(rawUserInfo: String?): String? {
+        val encoded = rawUserInfo?.takeIf { it.isNotBlank() } ?: return null
+        if (!encoded.contains('%')) return encoded
+        return runCatching {
+            val out = java.io.ByteArrayOutputStream()
+            var i = 0
+            while (i < encoded.length) {
+                val c = encoded[i]
+                if (c == '%' && i + 2 < encoded.length) {
+                    val code = encoded.substring(i + 1, i + 3).toIntOrNull(16)
+                    if (code != null && code >= 0) {
+                        out.write(code)
+                        i += 3
+                        continue
+                    }
+                }
+                out.write(c.toString().toByteArray(StandardCharsets.UTF_8))
+                i++
+            }
+            out.toString("UTF-8")
+        }.getOrDefault(encoded)
+    }
 
     private fun mapTransport(value: String?): TransportType {
         return when (value?.lowercase()) {

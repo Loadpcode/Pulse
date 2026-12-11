@@ -335,4 +335,31 @@ class VpnCoreConfigTests {
         assertTrue(!tls.has("allowInsecure"))
         assertTrue(!configStr.contains("allowInsecure"))
     }
+  @Test
+  fun `trojan credential is percent-decoded exactly once`() {
+    val p = ShareUriParser.parseSingle(
+      "trojan://a%2Bb%252Fc@pw.example.com:443?security=tls#PW"
+    )
+    assertNotNull(p)
+    assertEquals("a+b/c", p!!.credential)
+  }
+
+  @Test
+  fun `trojan credential keeps literal plus sign`() {
+    val p = ShareUriParser.parseSingle(
+      "trojan://a+b@pw.example.com:443?security=tls#PW"
+    )
+    assertNotNull(p)
+    assertEquals("a+b", p!!.credential)
+  }
+
+  @Test
+  fun `hysteria2 credential decodes percent escapes once`() {
+    val p = ShareUriParser.parseSingle(
+      "hysteria2://pass%25word@hy.example.com:443?sni=example.com#HY"
+    )
+    assertNotNull(p)
+    assertEquals("pass%word", p!!.credential)
+  }
+
 }
