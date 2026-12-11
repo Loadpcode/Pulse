@@ -384,4 +384,17 @@ class VpnCoreConfigTests {
     assertTrue("valid mtu must be kept", kept.contains("mtu: 1400"))
   }
 
+  @Test
+  fun `room type converters fall back to defaults for unknown stored values`() {
+    val c = com.xraypulse.app.data.local.VpnTypeConverters()
+    assertEquals(com.xraypulse.app.model.VpnProtocol.VLESS, c.toProtocol("NOT_A_PROTOCOL"))
+    assertEquals(com.xraypulse.app.model.TransportType.TCP, c.toTransport("SOMETHING_ELSE"))
+    assertEquals(com.xraypulse.app.model.SecurityType.TLS, c.toSecurity("GARBAGE"))
+    assertEquals(com.xraypulse.app.model.RuleType.DOMAIN, c.toRuleType("GARBAGE"))
+    assertEquals(com.xraypulse.app.model.RuleAction.PROXY, c.toRuleAction("GARBAGE"))
+    // Known values still round-trip.
+    assertEquals("WS", c.fromTransport(com.xraypulse.app.model.TransportType.WS))
+    assertEquals(com.xraypulse.app.model.TransportType.WS, c.toTransport("WS"))
+  }
+
 }

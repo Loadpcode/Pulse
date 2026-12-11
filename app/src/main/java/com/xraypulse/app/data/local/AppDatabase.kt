@@ -14,21 +14,29 @@ import com.xraypulse.app.model.SecurityType
 import com.xraypulse.app.model.TransportType
 import com.xraypulse.app.model.VpnProtocol
 
+// Enum converters never throw: an unknown value stored by an older app
+// version (e.g. an enum member that was later removed) must not crash the
+// whole app while reading the database. Safe defaults match entity defaults.
 class VpnTypeConverters {
     @TypeConverter fun fromProtocol(v: VpnProtocol): String = v.name
-    @TypeConverter fun toProtocol(v: String): VpnProtocol = VpnProtocol.valueOf(v)
+    @TypeConverter fun toProtocol(v: String): VpnProtocol =
+        runCatching { VpnProtocol.valueOf(v) }.getOrDefault(VpnProtocol.VLESS)
 
     @TypeConverter fun fromTransport(v: TransportType): String = v.name
-    @TypeConverter fun toTransport(v: String): TransportType = TransportType.valueOf(v)
+    @TypeConverter fun toTransport(v: String): TransportType =
+        runCatching { TransportType.valueOf(v) }.getOrDefault(TransportType.TCP)
 
     @TypeConverter fun fromSecurity(v: SecurityType): String = v.name
-    @TypeConverter fun toSecurity(v: String): SecurityType = SecurityType.valueOf(v)
+    @TypeConverter fun toSecurity(v: String): SecurityType =
+        runCatching { SecurityType.valueOf(v) }.getOrDefault(SecurityType.TLS)
 
     @TypeConverter fun fromRuleType(v: RuleType): String = v.name
-    @TypeConverter fun toRuleType(v: String): RuleType = RuleType.valueOf(v)
+    @TypeConverter fun toRuleType(v: String): RuleType =
+        runCatching { RuleType.valueOf(v) }.getOrDefault(RuleType.DOMAIN)
 
     @TypeConverter fun fromRuleAction(v: RuleAction): String = v.name
-    @TypeConverter fun toRuleAction(v: String): RuleAction = RuleAction.valueOf(v)
+    @TypeConverter fun toRuleAction(v: String): RuleAction =
+        runCatching { RuleAction.valueOf(v) }.getOrDefault(RuleAction.PROXY)
 }
 
 @Database(
@@ -38,7 +46,7 @@ class VpnTypeConverters {
         RoutingRuleEntity::class
     ],
     version = 3,
-    exportSchema = false
+    exportSchema = true
 )
 @TypeConverters(VpnTypeConverters::class)
 abstract class AppDatabase : RoomDatabase() {
