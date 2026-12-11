@@ -383,8 +383,8 @@ object ShareUriParser {
      * decoded twice, and unlike URLDecoder it does NOT turn "+" into a space
      * (credentials and query values legitimately contain literal plus signs).
      */
-    private fun percentDecode(encoded: String?): String? {
-        val encoded = rawUserInfo?.takeIf { it.isNotBlank() } ?: return null
+    private fun percentDecode(raw: String?): String? {
+        val encoded = raw?.takeIf { it.isNotBlank() } ?: return null
         if (!encoded.contains('%')) return encoded
         return runCatching {
             val out = java.io.ByteArrayOutputStream()

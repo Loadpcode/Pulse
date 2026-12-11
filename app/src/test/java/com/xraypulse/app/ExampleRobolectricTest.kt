@@ -814,4 +814,32 @@ class ExampleRobolectricTest {
     }
   }
 
+  @Test
+  fun `settings snapshot round-trips launch-relevant fields`() = runBlocking {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    val original = com.xraypulse.app.model.AppSettings(
+      primaryDns = "9.9.9.9",
+      mtu = 1400,
+      bypassLan = false,
+      splitTunnelMode = com.xraypulse.app.model.SplitTunnelMode.BYPASS_SELECTED,
+      splitTunnelPackages = setOf("com.example.a", "com.example.b"),
+      verboseLogging = true
+    )
+
+    com.xraypulse.app.data.local.SettingsSnapshot.write(context, original)
+    val read = com.xraypulse.app.data.local.SettingsSnapshot.read(context)
+    assertNotNull(read)
+    read!!
+    assertEquals("9.9.9.9", read.primaryDns)
+    assertEquals(1400, read.mtu)
+    assertEquals(false, read.bypassLan)
+    assertEquals(com.xraypulse.app.model.SplitTunnelMode.BYPASS_SELECTED, read.splitTunnelMode)
+    assertEquals(setOf("com.example.a", "com.example.b"), read.splitTunnelPackages)
+    assertEquals(true, read.verboseLogging)
+
+    com.xraypulse.app.data.local.SettingsSnapshot.write(
+      context, com.xraypulse.app.model.AppSettings()
+    )
+  }
+
 }

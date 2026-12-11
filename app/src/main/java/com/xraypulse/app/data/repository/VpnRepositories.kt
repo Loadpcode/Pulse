@@ -21,6 +21,7 @@ import com.xraypulse.app.model.InstalledAppInfo
 import com.xraypulse.app.model.SplitTunnelMode
 import com.xraypulse.app.vpn.LocalProxyState
 import com.xraypulse.app.vpn.VpnPingClient
+import com.xraypulse.app.vpn.VpnSessionManager
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.sync.Mutex

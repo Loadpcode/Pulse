@@ -8,10 +8,15 @@ import com.xraypulse.app.data.local.AppDatabase
 import com.xraypulse.app.data.local.SettingsDataStore
 import com.xraypulse.app.data.repository.ProfileRepository
 import com.xraypulse.app.data.repository.RoutingRepository
+import com.xraypulse.app.data.local.SettingsSnapshot
 import com.xraypulse.app.data.repository.SettingsRepository
 import com.xraypulse.app.vpn.VpnPingClient
 import com.xraypulse.app.vpn.VpnSessionManager
 import com.xraypulse.app.vpn.XrayCoreBridge
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
 import java.io.File
 
 class AppContainer(application: Application) {
@@ -52,6 +57,14 @@ class XrayPulseApp : Application() {
         } else {
             VpnSessionManager.initMainProcess(this)
             container = AppContainer(this)
+            // Keep the cross-process settings snapshot fresh for the :vpn
+            // process (see SettingsSnapshot); the DataStore itself must stay
+            // single-process.
+            CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
+                container.settingsRepository.settingsFlow.collect {
+                    SettingsSnapshot.write(this@XrayPulseApp, it)
+                }
+            }
         }
     }
 

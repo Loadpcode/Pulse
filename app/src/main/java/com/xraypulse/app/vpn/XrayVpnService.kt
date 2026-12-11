@@ -338,13 +338,16 @@ class XrayVpnService : VpnService() {
 
     /**
      * Rebuilds the launch payload from the Room database and DataStore when
-     * the on-disk payload is missing. Runs in the :vpn process; Room and
-     * DataStore files are shared between processes.
+     * the on-disk payload is missing. Runs in the :vpn process; Room is
+     * shared between processes and settings come from the cross-process
+     * SettingsSnapshot file.
      */
     private suspend fun rebuildPayloadFromDatabase(requestedProfileId: Long): VpnLaunchPayload? = runCatching {
         val db = com.xraypulse.app.data.local.AppDatabase.getInstance(this)
-        val settings = runCatching { com.xraypulse.app.data.local.SettingsDataStore(this).getOnce() }
-            .getOrDefault(com.xraypulse.app.model.AppSettings())
+        // Do not open DataStore here: it is single-process and this runs in
+        // :vpn. The main process keeps a fresh snapshot on disk instead.
+        val settings = com.xraypulse.app.data.local.SettingsSnapshot.read(this)
+            ?: com.xraypulse.app.model.AppSettings()
         // Never auto-connect to an arbitrary "first" server: Always-on VPN
         // and system restarts only start with an explicitly chosen target.
         val profile = when (val resolution = LaunchProfileResolver.resolve(
