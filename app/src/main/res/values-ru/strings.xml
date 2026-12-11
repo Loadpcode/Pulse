@@ -27,7 +27,7 @@
     <string name="action_ping_servers">Пинг всех</string>
     <string name="error_vpn_permission_denied">Системное разрешение VPN отклонено.</string>
     <string name="error_no_profile_selected">Сначала выберите или добавьте сервер.</string>
-    <string name="error_insecure_tls_unsupported">Небезопасный TLS (allowInsecure) не поддерживается ядром Xray. Отключите «Insecure» у профиля или в общих настройках.</string>
+    <string name="error_insecure_tls_unsupported">Небезопасный TLS (allowInsecure) не поддерживается ядром Xray. Отключите «Insecure» у профиля.</string>
     <string name="error_sub_no_servers">В подписке не найдено ни одного распознанного сервера. Существующие серверы сохранены.</string>
     <string name="error_no_profile_for_autoconnect">Не выбран сервер для автоподключения. Откройте приложение, выберите сервер и включите Always-on VPN.</string>
     <string name="error_socks_port_timeout">Ядро Xray вовремя не открыло локальный порт прокси. Подключение отменено.</string>

@@ -107,6 +107,15 @@ class XrayQuickSettingsTileService : TileService() {
                 return@launch
             }
 
+            // Same launch validation as the app and the VPN service: an
+            // insecure profile must fail with a clear error, not a TLS
+            // handshake failure.
+            if (XrayConfigBuilder.validateLaunchProfile(targetProfile) != null) {
+                VpnSessionManager.setError(getString(R.string.error_insecure_tls_unsupported))
+                launchMainActivity(profileId = -1L)
+                return@launch
+            }
+
             val prepareIntent = runCatching { VpnService.prepare(this@XrayQuickSettingsTileService) }.getOrNull()
             if (prepareIntent != null) {
                 launchMainActivity(profileId = targetProfile.id)

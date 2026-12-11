@@ -136,6 +136,7 @@ object ShareUriParser {
             shortId = query["sid"].orEmpty(),
             spiderX = query["spx"].orEmpty(),
             allowInsecure = allowInsecure,
+            pinSha256 = query["pinSHA256"] ?: query["pin"] ?: "",
             subscriptionId = subscriptionId
         )
     }
@@ -237,6 +238,7 @@ object ShareUriParser {
             shortId = query["sid"].orEmpty(),
             spiderX = query["spx"].orEmpty(),
             allowInsecure = allowInsecure,
+            pinSha256 = query["pinSHA256"] ?: query["pin"] ?: "",
             subscriptionId = subscriptionId
         )
     }
@@ -268,6 +270,7 @@ object ShareUriParser {
             sni = query["sni"]?.ifBlank { host } ?: host,
             alpn = query["alpn"]?.ifBlank { "h3" } ?: "h3",
             allowInsecure = insecure,
+            pinSha256 = query["pinSHA256"] ?: query["pin"] ?: "",
             // 0 means "not set": the config builder then omits up/down entirely
             // and the server's own defaults apply.
             upMbps = query["upmbps"]?.toIntOrNull() ?: 0,
@@ -299,6 +302,7 @@ object ShareUriParser {
             if (p.shortId.isNotBlank()) put("sid", p.shortId)
             if (p.spiderX.isNotBlank()) put("spx", p.spiderX)
             if (p.allowInsecure) put("allowInsecure", "1")
+            if (p.pinSha256.isNotBlank()) put("pinSHA256", p.pinSha256)
         }
         return "vless://${urlEncode(p.credential)}@${formatHost(p.address)}:${p.port}?${encodeQuery(params)}#${urlEncode(p.name)}"
     }
@@ -336,6 +340,7 @@ object ShareUriParser {
             if (p.path.isNotBlank()) put("path", p.path)
             if (p.serviceName.isNotBlank()) put("serviceName", p.serviceName)
             if (p.allowInsecure) put("allowInsecure", "1")
+            if (p.pinSha256.isNotBlank()) put("pinSHA256", p.pinSha256)
         }
         return "trojan://${urlEncode(p.credential)}@${formatHost(p.address)}:${p.port}?${encodeQuery(params)}#${urlEncode(p.name)}"
     }
@@ -344,6 +349,7 @@ object ShareUriParser {
         val params = buildMap {
             if (p.sni.isNotBlank()) put("sni", p.sni)
             if (p.allowInsecure) put("insecure", "1")
+            if (p.pinSha256.isNotBlank()) put("pinSHA256", p.pinSha256)
             if (p.obfsType.isNotBlank()) put("obfs", p.obfsType)
             if (p.obfsPassword.isNotBlank()) put("obfs-password", p.obfsPassword)
             if (p.portHopping.isNotBlank()) put("mport", p.portHopping)

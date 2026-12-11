@@ -357,6 +357,10 @@ class XrayVpnService : VpnService() {
                 return@runCatching null
             }
         }
+        if (com.xraypulse.app.data.xray.XrayConfigBuilder.validateLaunchProfile(profile) != null) {
+            VpnSessionManager.setError(getString(R.string.error_insecure_tls_unsupported))
+            return@runCatching null
+        }
         val customRules = db.routingRuleDao().getEnabledOnce()
         val configJson = com.xraypulse.app.data.xray.XrayConfigBuilder
             .buildFullConfig(profile, settings, customRules)

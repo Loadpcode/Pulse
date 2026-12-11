@@ -13,6 +13,22 @@ import org.json.JSONObject
 
 object XrayConfigBuilder {
 
+    /**
+     * Marker returned when a profile cannot be launched because it uses
+     * allowInsecure, which the Xray core no longer supports. Callers localize
+     * it via R.string.error_insecure_tls_unsupported. The saved global
+     * allowInsecureGlobal value is intentionally ignored everywhere.
+     */
+    const val ERROR_INSECURE_TLS = "error_insecure_tls_unsupported"
+
+    /**
+     * Single launch-time validation used by every start path (app, Quick
+     * Settings tile, Always-on VPN, system restart).
+     */
+    fun validateLaunchProfile(profile: ServerProfileEntity): String? {
+        return if (profile.allowInsecure) ERROR_INSECURE_TLS else null
+    }
+
     fun buildFullConfig(
         profile: ServerProfileEntity,
         settings: AppSettings,
@@ -129,6 +145,37 @@ object XrayConfigBuilder {
         }
     }
 
+    /**
+     * Xray-core expects TLS pins as SHA-256 hex fingerprints
+     * ("pinnedPeerCertSha256", comma-separated, case-insensitive; the check
+     * overrides normal certificate validation, so a pinned profile connects
+     * without allowInsecure). Share links usually carry the pin as base64 of
+     * the digest instead: convert that to hex. Values that are neither valid
+     * hex nor a 32-byte base64 digest are dropped.
+     */
+    private fun normalizeTlsPins(raw: String): String {
+        return raw.split(",")
+            .mapNotNull { part ->
+                val value = part.trim()
+                if (value.isEmpty()) return@mapNotNull null
+                if (value.length == 64 && value.all { it.isDigit() || it in 'a'..'f' || it in 'A'..'F' }) {
+                    return@mapNotNull value.lowercase()
+                }
+                val decoded = runCatching {
+                    android.util.Base64.decode(
+                        value.replace('-', '+').replace('_', '/'),
+                        android.util.Base64.DEFAULT
+                    )
+                }.getOrNull()
+                if (decoded != null && decoded.size == 32) {
+                    decoded.joinToString("") { "%02x".format(it) }
+                } else {
+                    null
+                }
+            }
+            .joinToString(",")
+    }
+
     private fun buildProxyOutbound(
         profile: ServerProfileEntity,
         settings: AppSettings
@@ -232,6 +279,10 @@ object XrayConfigBuilder {
                     }
                     if (profile.alpn.isNotBlank()) {
                         put("alpn", JSONArray(profile.alpn.split(",").map { it.trim() }.filter { it.isNotEmpty() }))
+                    }
+                    val tlsPin = normalizeTlsPins(profile.pinSha256)
+                    if (tlsPin.isNotEmpty()) {
+                        put("pinnedPeerCertSha256", tlsPin)
                     }
                 })
             }
@@ -360,6 +411,10 @@ object XrayConfigBuilder {
                 listOf("h3")
             }
             put("alpn", JSONArray(alpnList))
+            val hysteria2Pin = normalizeTlsPins(profile.pinSha256)
+            if (hysteria2Pin.isNotEmpty()) {
+                put("pinnedPeerCertSha256", hysteria2Pin)
+            }
         })
 
         // Per the v26.11.9 schema (infra/conf/transport_finalmask.go):

@@ -39,6 +39,8 @@ data class ServerProfileEntity(
     val shortId: String = "",
     val spiderX: String = "",
     val allowInsecure: Boolean = false,
+    // Optional TLS certificate pin (see Xray tlsSettings.pinnedPeerCertSha256)
+    val pinSha256: String = "",
     // Hysteria2 specific
     val upMbps: Int = 0,
     val downMbps: Int = 0,

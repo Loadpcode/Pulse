@@ -45,7 +45,7 @@ class VpnTypeConverters {
         SubscriptionEntity::class,
         RoutingRuleEntity::class
     ],
-    version = 3,
+    version = 4,
     // exportSchema stays off: Room 2.7 + KSP2 schema export crashes with
     // kotlinx.serialization JsonDecodingException on this toolchain.
     exportSchema = false
@@ -72,6 +72,12 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_3_4 = object : Migration(3, 4) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE server_profiles ADD COLUMN pinSha256 TEXT NOT NULL DEFAULT ''")
+            }
+        }
+
         @Volatile
         private var instance: AppDatabase? = null
 
@@ -82,7 +88,7 @@ abstract class AppDatabase : RoomDatabase() {
                     AppDatabase::class.java,
                     "xray_pulse.db"
                 )
-                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
                     .build()
                     .also { instance = it }
             }

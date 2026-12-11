@@ -280,9 +280,9 @@ class ConnectViewModel(private val container: AppContainer) : ViewModel() {
                 VpnSessionManager.setError(appContext.getString(com.xraypulse.app.R.string.error_no_profile_selected))
                 return@launch
             }
-            // Xray core removed insecure TLS (allowInsecure): refuse to start with a clear
-            // error instead of failing mid-handshake.
-            if (profile.allowInsecure || settings.allowInsecureGlobal) {
+            // Xray core removed insecure TLS (allowInsecure): refuse to start with a
+            // clear error on every launch path (app, tile, Always-on, restart).
+            if (XrayConfigBuilder.validateLaunchProfile(profile) != null) {
                 VpnSessionManager.setError(appContext.getString(com.xraypulse.app.R.string.error_insecure_tls_unsupported))
                 return@launch
             }
