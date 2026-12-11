@@ -140,6 +140,7 @@ class XrayVpnService : VpnService() {
 
     override fun onDestroy() {
         intentionalStop = true
+        LocalProxyState.clear(this)
         val currentStatus = VpnSessionManager.state.value.status
         val hadActiveSession = currentStatus != VpnStatus.ERROR && (
             vpnInterface != null ||
@@ -301,6 +302,9 @@ class XrayVpnService : VpnService() {
                 }
 
                 VpnSessionManager.setConnected()
+                // Publish the local proxy endpoint so the main process can route
+                // its own traffic (subscription sync) through the VPN.
+                LocalProxyState.publish(this, effectiveHttpPort, localSecret)
                 val notifManager = getSystemService(NotificationManager::class.java)
                 notifManager.notify(
                     NOTIFICATION_ID,
@@ -598,6 +602,7 @@ class XrayVpnService : VpnService() {
     }
 
     private fun tearDownTunAndEngines() {
+        LocalProxyState.clear(this)
         statsJob?.cancel()
         statsJob = null
         xrayLogJob?.cancel()

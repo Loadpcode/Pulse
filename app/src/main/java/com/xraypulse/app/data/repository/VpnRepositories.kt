@@ -18,6 +18,7 @@ import com.xraypulse.app.model.AppSettings
 import com.xraypulse.app.model.AppThemeMode
 import com.xraypulse.app.model.InstalledAppInfo
 import com.xraypulse.app.model.SplitTunnelMode
+import com.xraypulse.app.vpn.LocalProxyState
 import com.xraypulse.app.vpn.VpnPingClient
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
@@ -32,7 +33,11 @@ class ProfileRepository(
     private val profileDao: ServerProfileDao,
     private val subscriptionDao: SubscriptionDao,
     private val settingsDataStore: SettingsDataStore,
-    private val vpnPingClient: VpnPingClient
+    private val vpnPingClient: VpnPingClient,
+    // Needed to route our own OkHttp traffic through the local proxy while
+    // the VPN is connected. Optional so tests can construct the repository
+    // without an Android context.
+    private val appContext: android.content.Context? = null
 ) {
     private val syncMutex = Mutex()
     private val dbMutationMutex = Mutex()
@@ -44,12 +49,32 @@ class ProfileRepository(
         // parses to zero recognizable servers.
         const val MSG_EMPTY_SUBSCRIPTION = "Subscription does not contain any recognizable servers"
     }
-    private val httpClient by lazy {
-        OkHttpClient.Builder()
+    /**
+     * Direct client by default. While the VPN is connected the app package is
+     * excluded from the tunnel (the Xray core needs that), so subscription
+     * sync must go through our own local HTTP proxy instead of bypassing the
+     * tunnel.
+     */
+    private fun newHttpClient(): OkHttpClient {
+        val builder = OkHttpClient.Builder()
             .connectTimeout(15, TimeUnit.SECONDS)
             .readTimeout(20, TimeUnit.SECONDS)
             .followRedirects(true)
-            .build()
+        val endpoint = appContext?.let { LocalProxyState.current(it) }
+        if (endpoint != null) {
+            builder.proxy(
+                java.net.Proxy(
+                    java.net.Proxy.Type.HTTP,
+                    java.net.InetSocketAddress("127.0.0.1", endpoint.httpPort)
+                )
+            )
+            builder.proxyAuthenticator { _, response ->
+                response.request.newBuilder()
+                    .header("Proxy-Authorization", okhttp3.Credentials.basic("pulse", endpoint.secret))
+                    .build()
+            }
+        }
+        return builder.build()
     }
 
     val profilesFlow: Flow<List<ServerProfileEntity>> = profileDao.observeAll()
@@ -226,7 +251,7 @@ class ProfileRepository(
             .url(url)
             .header("User-Agent", "XRayPulse/1.0 v2rayNG")
             .build()
-        httpClient.newCall(request).execute().use { response ->
+        newHttpClient().newCall(request).execute().use { response ->
             if (!response.isSuccessful) {
                 error("HTTP ${response.code}")
             }

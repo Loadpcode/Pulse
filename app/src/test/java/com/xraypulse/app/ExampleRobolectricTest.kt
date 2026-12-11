@@ -720,4 +720,19 @@ class ExampleRobolectricTest {
     }
   }
 
+  @Test
+  fun `local proxy state publishes reads and clears across processes`() {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    assertEquals(null, com.xraypulse.app.vpn.LocalProxyState.current(context))
+
+    com.xraypulse.app.vpn.LocalProxyState.publish(context, 45678, "secret123")
+    val endpoint = com.xraypulse.app.vpn.LocalProxyState.current(context)
+    assertNotNull(endpoint)
+    assertEquals(45678, endpoint!!.httpPort)
+    assertEquals("secret123", endpoint.secret)
+
+    com.xraypulse.app.vpn.LocalProxyState.clear(context)
+    assertEquals(null, com.xraypulse.app.vpn.LocalProxyState.current(context))
+  }
+
 }

@@ -25,7 +25,8 @@ class AppContainer(application: Application) {
             profileDao = database.serverProfileDao(),
             subscriptionDao = database.subscriptionDao(),
             settingsDataStore = settingsDataStore,
-            vpnPingClient = vpnPingClient
+            vpnPingClient = vpnPingClient,
+            appContext = appContext
         )
     }
     val routingRepository by lazy {
