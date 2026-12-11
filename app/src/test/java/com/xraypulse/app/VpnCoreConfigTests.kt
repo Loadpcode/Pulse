@@ -408,7 +408,8 @@ class VpnCoreConfigTests {
       val json = JSONObject(
         XrayConfigBuilder.buildFullConfig(
           profile = profile,
-          settings = AppSettings()
+          settings = AppSettings(),
+          customRules = emptyList()
         )
       )
       val outbound = json.getJSONArray("outbounds").getJSONObject(0)
@@ -421,13 +422,17 @@ class VpnCoreConfigTests {
 
     val vmessJson = com.xraypulse.app.data.parser.ShareUriParser
       .parseSingle("vmess://" + Base64.encodeToString(
-        "{\"v\":\"2\",\"ps\":\"FlatVmess\",\"add\":\"flat.example.com\",\"port\":\"443\"," +
+        ({"\"v\":\"2\",\"ps\":\"FlatVmess\",\"add\":\"flat.example.com\",\"port\":\"443\"," +
           "\"id\":\"11111111-2222-3333-4444-555555555555\",\"aid\":\"0\",\"net\":\"tcp\",\"type\":\"none\"," +
-          "\"tls\":\"tls\"}".toByteArray(StandardCharsets.UTF_8),
+          "\"tls\":\"tls\"}").toByteArray(StandardCharsets.UTF_8),
         Base64.NO_WRAP
       ))!!
     val json = JSONObject(
-      XrayConfigBuilder.buildFullConfig(profile = vmessJson, settings = AppSettings())
+      XrayConfigBuilder.buildFullConfig(
+        profile = vmessJson,
+        settings = AppSettings(),
+        customRules = emptyList()
+      )
     )
     val outbound = json.getJSONArray("outbounds").getJSONObject(0)
     assertEquals("vmess", outbound.getString("protocol"))
