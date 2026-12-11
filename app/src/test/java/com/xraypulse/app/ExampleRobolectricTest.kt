@@ -628,4 +628,49 @@ class ExampleRobolectricTest {
     assertEquals(VpnStatus.DISCONNECTED, VpnSessionManager.state.value.status)
     assertEquals(null, VpnSessionManager.state.value.errorMessage)
   }
+  @Test
+  fun `empty subscription sync fails and keeps existing profiles`() = runBlocking {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    val db = androidx.room.Room.inMemoryDatabaseBuilder(
+      context,
+      com.xraypulse.app.data.local.AppDatabase::class.java
+    ).allowMainThreadQueries().build()
+    val store = SettingsDataStore(context)
+    val repo = com.xraypulse.app.data.repository.ProfileRepository(
+      db.serverProfileDao(),
+      db.subscriptionDao(),
+      store,
+      com.xraypulse.app.vpn.VpnPingClient(context)
+    )
+    try {
+      val subId = db.subscriptionDao().insert(
+        com.xraypulse.app.data.local.SubscriptionEntity(name = "Sub", url = "https://example.com/sub")
+      )
+      val parsed = com.xraypulse.app.data.parser.ShareUriParser
+        .parseBulk("vless://11111111-1111-1111-1111-111111111111@a.example.com:443?security=tls#Alpha")
+      assertEquals(1, parsed.size)
+      val alpha = parsed.first().copy(subscriptionId = subId)
+      db.serverProfileDao().insertAll(listOf(alpha))
+      assertEquals(1, db.serverProfileDao().getAllOnce().size)
+
+      val error = runCatching {
+        repo.applySyncedSubscriptionResult(
+          subscriptionId = subId,
+          fallbackName = "Sub",
+          profiles = emptyList()
+        )
+      }.exceptionOrNull()
+
+      assertNotNull("empty sync must fail", error)
+      assertEquals(
+        com.xraypulse.app.data.repository.ProfileRepository.MSG_EMPTY_SUBSCRIPTION,
+        error?.message
+      )
+      assertEquals("existing profile must survive a failed sync", 1, db.serverProfileDao().getAllOnce().size)
+      assertEquals(alpha.id, db.serverProfileDao().getAllOnce().first().id)
+    } finally {
+      db.close()
+    }
+  }
+
 }

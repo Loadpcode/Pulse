@@ -458,7 +458,14 @@ private fun XRayPulseSingleRoot(
                 },
                 onFailure = { err ->
                     showErrorNotification(
-                        context.getString(R.string.msg_sub_error, err.message ?: "error"),
+                        context.getString(
+                            R.string.msg_sub_error,
+                            if (err.message == com.xraypulse.app.data.repository.ProfileRepository.MSG_EMPTY_SUBSCRIPTION) {
+                                context.getString(R.string.error_sub_no_servers)
+                            } else {
+                                err.message ?: "error"
+                            }
+                        ),
                         allowLogsAction = false
                     )
                 }
@@ -580,7 +587,14 @@ private fun XRayPulseSingleRoot(
                                 }
                             }.onFailure { err ->
                                 showErrorNotification(
-                                    context.getString(R.string.msg_sub_error, err.message ?: "error"),
+                                    context.getString(
+                                        R.string.msg_sub_error,
+                                        if (err.message == com.xraypulse.app.data.repository.ProfileRepository.MSG_EMPTY_SUBSCRIPTION) {
+                                            context.getString(R.string.error_sub_no_servers)
+                                        } else {
+                                            err.message ?: "error"
+                                        }
+                                    ),
                                     allowLogsAction = false
                                 )
                             }

@@ -40,6 +40,9 @@ class ProfileRepository(
     private companion object {
         // Hard cap so a broken/huge subscription URL cannot exhaust memory.
         const val MAX_SUBSCRIPTION_BYTES: Long = 5L * 1024 * 1024
+        // Marker message: localized by the UI layer when a subscription body
+        // parses to zero recognizable servers.
+        const val MSG_EMPTY_SUBSCRIPTION = "Subscription does not contain any recognizable servers"
     }
     private val httpClient by lazy {
         OkHttpClient.Builder()
@@ -247,6 +250,11 @@ class ProfileRepository(
                 sb.toString()
             }.orEmpty()
             val profiles = ShareUriParser.parseBulk(body, subscriptionId = subscriptionId)
+            if (profiles.isEmpty()) {
+                // Never wipe existing profiles just because the source returned
+                // content we could not recognize.
+                error(ProfileRepository.MSG_EMPTY_SUBSCRIPTION)
+            }
             val userInfo = parseSubscriptionUserInfo(response.header("Subscription-Userinfo"))
             val rawTitleHeader = response.header("Profile-Title")?.trim()
             val titleHeader = rawTitleHeader?.let { header ->
@@ -288,6 +296,10 @@ class ProfileRepository(
         selectIfAdded: Boolean = false
     ): Int = dbMutationMutex.withLock {
         val existing = subscriptionDao.getById(subscriptionId) ?: return@withLock 0
+        if (profiles.isEmpty()) {
+            // Refuse to apply an empty result: keep existing profiles intact.
+            throw IllegalStateException(ProfileRepository.MSG_EMPTY_SUBSCRIPTION)
+        }
 
         val previousProfiles = profileDao.getAllOnce().filter { it.subscriptionId == subscriptionId }
         val hasCustomOrdering = previousProfiles.any { it.sortOrder != 0 }
