@@ -34,7 +34,8 @@
     <string name="error_no_apps_selected">No apps selected for split tunneling. Add at least one app or change the mode.</string>
     <string name="notif_channel_name">VPN Tunnel Status</string>
     <string name="notif_channel_desc">Persistent notification while XRay Pulse VPN tunnel is active</string>
-    <string name="notif_connec    <string name="notif_disconnecting_title">Disconnecting…</string>
+    <string name="notif_connected_title">XRay Pulse • Connected</string>
+    <string name="notif_disconnecting_title">Disconnecting…</string>
     <string name="notif_connecting_title">XRay Pulse • Connecting…</string>
 
     <!-- Import & Common Actions -->

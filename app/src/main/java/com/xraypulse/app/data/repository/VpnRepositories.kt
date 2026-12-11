@@ -42,7 +42,7 @@ class ProfileRepository(
     private val syncMutex = Mutex()
     private val dbMutationMutex = Mutex()
 
-    private companion object {
+    companion object {
         // Hard cap so a broken/huge subscription URL cannot exhaust memory.
         const val MAX_SUBSCRIPTION_BYTES: Long = 5L * 1024 * 1024
         // Marker message: localized by the UI layer when a subscription body

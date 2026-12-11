@@ -34,7 +34,8 @@
     <string name="error_no_apps_selected">Не выбрано ни одного приложения для раздельного туннелирования. Добавьте хотя бы одно приложение или смените режим.</string>
     <string name="notif_channel_name">Статус VPN-туннеля</string>
     <string name="notif_channel_desc">Постоянное уведомление при активном VPN-туннеле XRay Pulse</string>
-    <string name="notif_connected_    <string name="notif_disconnecting_title">Отключение…</string>
+    <string name="notif_connected_title">XRay Pulse • Подключено</string>
+    <string name="notif_disconnecting_title">Отключение…</string>
     <string name="notif_connecting_title">XRay Pulse • Подключение…</string>
 
     <!-- Import & Common Actions -->
