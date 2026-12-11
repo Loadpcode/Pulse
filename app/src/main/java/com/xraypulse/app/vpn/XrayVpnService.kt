@@ -170,7 +170,12 @@ class XrayVpnService : VpnService() {
             tunnelMutex.withLock {
                 if (myGeneration != tunnelGeneration.get()) return@withLock
 
+                // System restarts (START_STICKY, Always-on VPN) start the service
+                // without extras, and the payload file is intentionally removed on
+                // user disconnect: rebuild the launch payload from the database
+                // instead of failing with "no profile selected".
                 val payload = VpnLaunchStore.read(this@XrayVpnService, requestedProfileId)
+                    ?: rebuildPayloadFromDatabase(requestedProfileId)
                 if (payload == null) {
                     VpnSessionManager.setError(getString(R.string.error_no_profile_selected))
                     stopSelf()
@@ -318,6 +323,40 @@ class XrayVpnService : VpnService() {
             }
         }
     }
+
+    /**
+     * Rebuilds the launch payload from the Room database and DataStore when
+     * the on-disk payload is missing. Runs in the :vpn process; Room and
+     * DataStore files are shared between processes.
+     */
+    private suspend fun rebuildPayloadFromDatabase(requestedProfileId: Long): VpnLaunchPayload? = runCatching {
+        val db = com.xraypulse.app.data.local.AppDatabase.getInstance(this)
+        val settings = runCatching { com.xraypulse.app.data.local.SettingsDataStore(this).getOnce() }
+            .getOrDefault(com.xraypulse.app.model.AppSettings())
+        val dao = db.serverProfileDao()
+        val profile = (if (requestedProfileId > 0L) dao.getById(requestedProfileId) else null)
+            ?: settings.lastConnectedProfileId?.let { dao.getById(it) }
+            ?: settings.selectedProfileId?.let { dao.getById(it) }
+            ?: dao.getAllOnce().firstOrNull()
+            ?: return@runCatching null
+        val customRules = db.routingRuleDao().getEnabledOnce()
+        val configJson = com.xraypulse.app.data.xray.XrayConfigBuilder
+            .buildFullConfig(profile, settings, customRules)
+        VpnLaunchPayload(
+            profileId = profile.id,
+            profileName = profile.name,
+            protocol = profile.protocol,
+            endpoint = "${profile.address}:${profile.port}",
+            configJson = configJson,
+            primaryDns = settings.primaryDns,
+            secondaryDns = settings.secondaryDns,
+            socksPort = settings.socksPort,
+            mtu = settings.mtu,
+            enableIpv6 = settings.enableIpv6,
+            splitTunnelMode = settings.splitTunnelMode,
+            splitTunnelPackages = settings.splitTunnelPackages
+        )
+    }.getOrNull()
 
     private fun establishTun(payload: VpnLaunchPayload): ParcelFileDescriptor? {
         return runCatching {
