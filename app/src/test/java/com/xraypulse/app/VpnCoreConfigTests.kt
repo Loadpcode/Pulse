@@ -110,6 +110,20 @@ class VpnCoreConfigTests {
         assertEquals("hysteria", stream.getString("network"))
         assertEquals("hy2secret", stream.getJSONObject("hysteriaSettings").getString("auth"))
         assertEquals("salamander", stream.getJSONObject("finalmask").getJSONArray("udp").getJSONObject(0).getString("type"))
+        // up/down/udphop are ignored by the core: they must not be emitted,
+        // speeds go to finalmask.quicParams, hopping to a udphop mask.
+        val hysteriaSettings = stream.getJSONObject("hysteriaSettings")
+        assertTrue(!hysteriaSettings.has("up"))
+        assertTrue(!hysteriaSettings.has("down"))
+        assertTrue(!hysteriaSettings.has("udphop"))
+        val finalmask = stream.getJSONObject("finalmask")
+        val udphop = finalmask.getJSONArray("udp").getJSONObject(1)
+        assertEquals("udphop", udphop.getString("type"))
+        assertEquals("20000-30000", udphop.getJSONObject("settings").getString("remotePorts"))
+        val quicParams = finalmask.getJSONObject("quicParams")
+        assertEquals("brutal", quicParams.getString("congestion"))
+        assertEquals("30 mbps", quicParams.getString("brutalUp"))
+        assertEquals("150 mbps", quicParams.getString("brutalDown"))
     }
 
     @Test

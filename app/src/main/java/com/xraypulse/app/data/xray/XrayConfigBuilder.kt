@@ -360,17 +360,11 @@ object XrayConfigBuilder {
         stream.put("network", "hysteria")
         stream.put("security", "tls")
 
+        // v26.11.9 HysteriaConfig only understands version/auth/(udpIdleTimeout/masquerade):
+        // "up"/"down"/"udphop" inside hysteriaSettings are silently ignored.
         stream.put("hysteriaSettings", JSONObject().apply {
             put("version", 2)
             put("auth", profile.credential)
-            if (profile.upMbps > 0) put("up", "${profile.upMbps} mbps")
-            if (profile.downMbps > 0) put("down", "${profile.downMbps} mbps")
-            if (profile.portHopping.isNotBlank()) {
-                put("udphop", JSONObject().apply {
-                    put("port", profile.portHopping)
-                    put("interval", 30)
-                })
-            }
         })
 
         val effectiveSni = profile.sni.ifBlank { profile.address }
@@ -384,16 +378,39 @@ object XrayConfigBuilder {
             put("alpn", JSONArray(alpnList))
         })
 
+        // Per the v26.11.9 schema (infra/conf/transport_finalmask.go):
+        // - QUIC speeds -> finalmask.quicParams with brutal congestion (brutalUp/brutalDown)
+        // - port hopping -> finalmask.udp mask of type "udphop" with remotePorts
+        val quicParams = JSONObject().apply {
+            if (profile.upMbps > 0 || profile.downMbps > 0) {
+                put("congestion", "brutal")
+            }
+            if (profile.upMbps > 0) put("brutalUp", "${profile.upMbps} mbps")
+            if (profile.downMbps > 0) put("brutalDown", "${profile.downMbps} mbps")
+        }
+        val udpMasks = JSONArray()
         if (profile.obfsType.equals("salamander", ignoreCase = true) && profile.obfsPassword.isNotBlank()) {
-            stream.put("finalmask", JSONObject().apply {
-                put("udp", JSONArray().apply {
-                    put(JSONObject().apply {
-                        put("type", "salamander")
-                        put("settings", JSONObject().apply {
-                            put("password", profile.obfsPassword)
-                        })
-                    })
+            udpMasks.put(JSONObject().apply {
+                put("type", "salamander")
+                put("settings", JSONObject().apply {
+                    put("password", profile.obfsPassword)
                 })
+            })
+        }
+        if (profile.portHopping.isNotBlank()) {
+            udpMasks.put(JSONObject().apply {
+                put("type", "udphop")
+                put("settings", JSONObject().apply {
+                    put("mode", "intervalremote")
+                    put("interval", 30)
+                    put("remotePorts", profile.portHopping)
+                })
+            })
+        }
+        if (udpMasks.length() > 0 || quicParams.length() > 0) {
+            stream.put("finalmask", JSONObject().apply {
+                if (udpMasks.length() > 0) put("udp", udpMasks)
+                if (quicParams.length() > 0) put("quicParams", quicParams)
             })
         }
 
