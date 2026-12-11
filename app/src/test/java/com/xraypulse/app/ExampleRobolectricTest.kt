@@ -253,7 +253,7 @@ class ExampleRobolectricTest {
   }
 
   @Test
-  fun `database migration 1 to 3 adds sortOrder and xhttp columns safely`() {
+  fun `database migration 1 to 4 adds sortOrder xhttp and pinSha256 columns safely`() {
     val context = ApplicationProvider.getApplicationContext<Context>()
     val dbFile = context.getDatabasePath("migration_test.db")
     dbFile.delete()
@@ -346,7 +346,8 @@ class ExampleRobolectricTest {
     )
       .addMigrations(
         com.xraypulse.app.data.local.AppDatabase.MIGRATION_1_2,
-        com.xraypulse.app.data.local.AppDatabase.MIGRATION_2_3
+        com.xraypulse.app.data.local.AppDatabase.MIGRATION_2_3,
+        com.xraypulse.app.data.local.AppDatabase.MIGRATION_3_4
       )
       .allowMainThreadQueries()
       .build()
@@ -360,6 +361,8 @@ class ExampleRobolectricTest {
       // MIGRATION_2_3 added the xhttp columns with empty defaults
       assertEquals("", list.first().xhttpMode)
       assertEquals("", list.first().xhttpExtra)
+      // MIGRATION_3_4 added the pinSha256 column with an empty default
+      assertEquals("", list.first().pinSha256)
     } finally {
       roomDb.close()
       dbFile.delete()

@@ -13,6 +13,7 @@ import com.xraypulse.app.model.TransportType
 import com.xraypulse.app.model.VpnProtocol
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -483,5 +484,71 @@ class VpnCoreConfigTests {
         assertEquals("srv+1", parsed.serviceName)
         assertEquals("Node+1", parsed.name)
         assertEquals("ws", parsed.transport.value)
+    }
+
+    @Test
+    fun `pinSHA256 param parses and lands in tlsSettings pinnedPeerCertSha256`() {
+        val hexPin = "e8e2d387fdbffeb38e9c9065cf30a97ee23c0e3d32ee6f78ffae40966befccc9"
+        val uri = "vless://11111111-2222-3333-4444-555555555555@example.com:443" +
+            "?type=tcp&security=tls&pinSHA256=" + hexPin + "#Pinned"
+        val parsed = ShareUriParser.parseSingle(uri)
+        assertNotNull(parsed)
+        parsed!!
+        assertEquals(hexPin, parsed.pinSha256)
+
+        val json = JSONObject(
+            XrayConfigBuilder.buildFullConfig(
+                profile = parsed,
+                settings = AppSettings(),
+                customRules = emptyList()
+            )
+        )
+        val tls = json.getJSONArray("outbounds").getJSONObject(0)
+            .getJSONObject("streamSettings").getJSONObject("tlsSettings")
+        assertEquals(hexPin, tls.getString("pinnedPeerCertSha256"))
+    }
+
+    @Test
+    fun `hysteria2 base64 pin is converted to hex without allowInsecure`() {
+        // 32-byte digest encoded as base64, as commonly found in share links
+        val base64Pin = "6nR2GmJbC3fGgN0mJCUkm1xUKxjDqNRcbWczVCqtXcU="
+        val uri = "hysteria2://letmein@example.com:443?sni=example.com&pinSHA256=" +
+            java.net.URLEncoder.encode(base64Pin, "UTF-8") + "#Hy"
+        val parsed = ShareUriParser.parseSingle(uri)
+        assertNotNull(parsed)
+        parsed!!
+        assertEquals(base64Pin, parsed.pinSha256)
+        assertFalse("pinned profile must not require allowInsecure", parsed.allowInsecure)
+
+        val json = JSONObject(
+            XrayConfigBuilder.buildFullConfig(
+                profile = parsed,
+                settings = AppSettings(),
+                customRules = emptyList()
+            )
+        )
+        val tls = json.getJSONArray("outbounds").getJSONObject(0)
+            .getJSONObject("streamSettings").getJSONObject("tlsSettings")
+        val hexPin = tls.getString("pinnedPeerCertSha256")
+        assertEquals(64, hexPin.length)
+        assertTrue(hexPin.all { it.isDigit() || it in 'a'..'f' })
+    }
+
+    @Test
+    fun `insecure profile fails launch validation on every path`() {
+        val insecure = com.xraypulse.app.data.local.ServerProfileEntity(
+            name = "Ins",
+            protocol = VpnProtocol.VLESS,
+            address = "i.example.com",
+            port = 443,
+            credential = "u",
+            allowInsecure = true
+        )
+        val secure = insecure.copy(allowInsecure = false)
+        assertEquals(
+            XrayConfigBuilder.ERROR_INSECURE_TLS,
+            XrayConfigBuilder.validateLaunchProfile(insecure)
+        )
+        assertEquals(null, XrayConfigBuilder.validateLaunchProfile(secure))
     }
 }
