@@ -319,7 +319,7 @@ class XrayVpnService : VpnService() {
                 VpnSessionManager.setConnected()
                 // Publish the local proxy endpoint so the main process can route
                 // its own traffic (subscription sync) through the VPN.
-                LocalProxyState.publish(this, effectiveHttpPort, localSecret)
+                LocalProxyState.publish(this@XrayVpnService, effectiveHttpPort, localSecret)
                 val notifManager = getSystemService(NotificationManager::class.java)
                 notifManager.notify(
                     NOTIFICATION_ID,
