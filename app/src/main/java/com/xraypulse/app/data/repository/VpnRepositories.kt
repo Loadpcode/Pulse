@@ -86,7 +86,11 @@ class ProfileRepository(
                 )
             )
             builder.proxyAuthenticator { _, response ->
-                response.request.newBuilder()
+                // A second 407 means the secret is wrong (e.g. the endpoint
+                // belongs to a different tunnel run): stop retrying so OkHttp
+                // does not replay the request up to its limit.
+                if (response.request.header("Proxy-Authorization") != null) null
+                else response.request.newBuilder()
                     .header("Proxy-Authorization", okhttp3.Credentials.basic("pulse", endpoint.secret))
                     .build()
             }
