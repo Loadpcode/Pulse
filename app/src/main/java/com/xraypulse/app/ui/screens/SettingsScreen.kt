@@ -100,6 +100,7 @@ fun SettingsScreen(
     onDynamicColorChange: (Boolean) -> Unit,
     onLanguageChange: (AppLanguage) -> Unit,
     onMarqueeChange: (Boolean) -> Unit,
+    onVerboseLogChange: (Boolean) -> Unit,
     onCustomAccentColorChange: (Long?) -> Unit,
     onCustomBackgroundColorChange: (Long?) -> Unit,
     onConnectingSpeedChange: (Int) -> Unit,
@@ -264,6 +265,7 @@ fun SettingsScreen(
                             onDynamicColorChange = onDynamicColorChange,
                             onLanguageChange = onLanguageChange,
                             onMarqueeChange = onMarqueeChange,
+                            onVerboseLogChange = onVerboseLogChange,
                             onOpenVisualSettings = { openDetailPane(SettingsDetailPane.VISUAL) },
                             modifier = Modifier.fillMaxSize()
                         )

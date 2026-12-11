@@ -635,6 +635,7 @@ private fun XRayPulseSingleRoot(
                     onDynamicColorChange = settingsViewModel::setDynamicColor,
                     onLanguageChange = settingsViewModel::setLanguage,
                     onMarqueeChange = settingsViewModel::setMarqueeEnabled,
+                    onVerboseLogChange = settingsViewModel::setVerboseLogging,
                     onCustomAccentColorChange = settingsViewModel::setCustomAccentColor,
                     onCustomBackgroundColorChange = settingsViewModel::setCustomBackgroundColor,
                     onConnectingSpeedChange = settingsViewModel::setConnectingRotationSpeed,
