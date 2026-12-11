@@ -139,59 +139,43 @@ object XrayConfigBuilder {
         when (profile.protocol) {
             VpnProtocol.VLESS -> {
                 outbound.put("protocol", "vless")
+                // Flat settings format: the nested "vnext"/"users" form was
+                // removed from Xray-core main; v26.11.9 accepts both.
                 outbound.put("settings", JSONObject().apply {
-                    put("vnext", JSONArray().apply {
-                        put(JSONObject().apply {
-                            put("address", profile.address)
-                            put("port", profile.port)
-                            put("users", JSONArray().apply {
-                                put(JSONObject().apply {
-                                    put("id", profile.credential)
-                                    put("encryption", profile.encryption.ifBlank { "none" })
-                                    if (profile.flow.isNotBlank()) {
-                                        put("flow", profile.flow)
-                                    }
-                                    put("level", 8)
-                                })
-                            })
-                        })
-                    })
+                    put("address", profile.address)
+                    put("port", profile.port)
+                    put("id", profile.credential)
+                    put("encryption", profile.encryption.ifBlank { "none" })
+                    if (profile.flow.isNotBlank()) {
+                        put("flow", profile.flow)
+                    }
+                    put("level", 8)
                 })
                 outbound.put("streamSettings", buildStandardStreamSettings(profile, settings))
             }
 
             VpnProtocol.VMESS -> {
                 outbound.put("protocol", "vmess")
+                // Flat settings format (alterId was removed from the core).
                 outbound.put("settings", JSONObject().apply {
-                    put("vnext", JSONArray().apply {
-                        put(JSONObject().apply {
-                            put("address", profile.address)
-                            put("port", profile.port)
-                            put("users", JSONArray().apply {
-                                put(JSONObject().apply {
-                                    put("id", profile.credential)
-                                    put("alterId", profile.alterId)
-                                    put("security", profile.cipher.ifBlank { "auto" })
-                                    put("level", 8)
-                                })
-                            })
-                        })
-                    })
+                    put("address", profile.address)
+                    put("port", profile.port)
+                    put("id", profile.credential)
+                    put("security", profile.cipher.ifBlank { "auto" })
+                    put("level", 8)
                 })
                 outbound.put("streamSettings", buildStandardStreamSettings(profile, settings))
             }
 
             VpnProtocol.TROJAN -> {
                 outbound.put("protocol", "trojan")
+                // Flat settings format: the nested "servers" form was removed
+                // from Xray-core main; v26.11.9 accepts both.
                 outbound.put("settings", JSONObject().apply {
-                    put("servers", JSONArray().apply {
-                        put(JSONObject().apply {
-                            put("address", profile.address)
-                            put("port", profile.port)
-                            put("password", profile.credential)
-                            put("level", 8)
-                        })
-                    })
+                    put("address", profile.address)
+                    put("port", profile.port)
+                    put("password", profile.credential)
+                    put("level", 8)
                 })
                 outbound.put("streamSettings", buildStandardStreamSettings(profile, settings))
             }

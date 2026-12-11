@@ -397,4 +397,44 @@ class VpnCoreConfigTests {
     assertEquals(com.xraypulse.app.model.TransportType.WS, c.toTransport("WS"))
   }
 
+  @Test
+  fun `proxy outbound uses flat settings format for vless vmess trojan`() {
+    val cases = listOf(
+      "vless://11111111-2222-3333-4444-555555555555@flat.example.com:443?security=tls#FlatVless" to VpnProtocol.VLESS,
+      "trojan://secret@flat.example.com:443?security=tls#FlatTrojan" to VpnProtocol.TROJAN
+    )
+    for ((uri, protocol) in cases) {
+      val profile = ShareUriParser.parseSingle(uri)!!
+      val json = JSONObject(
+        XrayConfigBuilder.buildFullConfig(
+          profile = profile,
+          settings = AppSettings()
+        )
+      )
+      val outbound = json.getJSONArray("outbounds").getJSONObject(0)
+      assertEquals(protocol.name.lowercase(), outbound.getString("protocol"))
+      val settings = outbound.getJSONObject("settings")
+      assertTrue("settings must be flat (no vnext/servers)", !settings.has("vnext") && !settings.has("servers"))
+      assertEquals("flat.example.com", settings.getString("address"))
+      assertEquals(443, settings.getInt("port"))
+    }
+
+    val vmessJson = com.xraypulse.app.data.parser.ShareUriParser
+      .parseSingle("vmess://" + Base64.encodeToString(
+        "{\"v\":\"2\",\"ps\":\"FlatVmess\",\"add\":\"flat.example.com\",\"port\":\"443\"," +
+          "\"id\":\"11111111-2222-3333-4444-555555555555\",\"aid\":\"0\",\"net\":\"tcp\",\"type\":\"none\"," +
+          "\"tls\":\"tls\"}".toByteArray(StandardCharsets.UTF_8),
+        Base64.NO_WRAP
+      ))!!
+    val json = JSONObject(
+      XrayConfigBuilder.buildFullConfig(profile = vmessJson, settings = AppSettings())
+    )
+    val outbound = json.getJSONArray("outbounds").getJSONObject(0)
+    assertEquals("vmess", outbound.getString("protocol"))
+    val settings = outbound.getJSONObject("settings")
+    assertTrue(!settings.has("vnext"))
+    assertEquals("flat.example.com", settings.getString("address"))
+    assertEquals("11111111-2222-3333-4444-555555555555", settings.getString("id"))
+  }
+
 }
