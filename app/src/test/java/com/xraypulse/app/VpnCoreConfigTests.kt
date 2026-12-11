@@ -307,4 +307,17 @@ class VpnCoreConfigTests {
             .getJSONObject("streamSettings").getJSONObject("httpSettings")
         assertEquals("/h", httpSettings.getString("path"))
     }
+
+    @Test
+    fun `config never contains allowInsecure even when requested`() {
+        val parsed = ShareUriParser.parseSingle(
+            "vless://11111111-2222-3333-4444-555555555555@tls.example.com:443?security=tls&allowInsecure=1#TLS-Insecure"
+        )!!
+        val configStr = XrayConfigBuilder.buildFullConfig(parsed, AppSettings(allowInsecureGlobal = true), emptyList())
+        val tls = JSONObject(configStr)
+            .getJSONArray("outbounds").getJSONObject(0)
+            .getJSONObject("streamSettings").getJSONObject("tlsSettings")
+        assertTrue(!tls.has("allowInsecure"))
+        assertTrue(!configStr.contains("allowInsecure"))
+    }
 }

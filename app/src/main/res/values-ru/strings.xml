@@ -27,6 +27,7 @@
     <string name="action_ping_servers">Пинг всех</string>
     <string name="error_vpn_permission_denied">Системное разрешение VPN отклонено.</string>
     <string name="error_no_profile_selected">Сначала выберите или добавьте сервер.</string>
+    <string name="error_insecure_tls_unsupported">Небезопасный TLS (allowInsecure) не поддерживается ядром Xray. Отключите «Insecure» у профиля или в общих настройках.</string>
     <string name="error_no_apps_selected">Не выбрано ни одного приложения для раздельного туннелирования. Добавьте хотя бы одно приложение или смените режим.</string>
     <string name="notif_channel_name">Статус VPN-туннеля</string>
     <string name="notif_channel_desc">Постоянное уведомление при активном VPN-туннеле XRay Pulse</string>

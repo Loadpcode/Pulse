@@ -238,13 +238,11 @@ object XrayConfigBuilder {
         val effectiveSni = profile.sni.ifBlank {
             profile.hostHeader.ifBlank { profile.address }
         }
-        val allowInsecure = profile.allowInsecure || settings.allowInsecureGlobal
 
         when (profile.security) {
             SecurityType.TLS -> {
                 stream.put("tlsSettings", JSONObject().apply {
                     put("serverName", effectiveSni)
-                    put("allowInsecure", allowInsecure)
                     if (profile.fingerprint.isNotBlank()) {
                         put("fingerprint", profile.fingerprint)
                     }
@@ -388,10 +386,8 @@ object XrayConfigBuilder {
         })
 
         val effectiveSni = profile.sni.ifBlank { profile.address }
-        val allowInsecure = profile.allowInsecure || settings.allowInsecureGlobal
         stream.put("tlsSettings", JSONObject().apply {
             put("serverName", effectiveSni)
-            put("allowInsecure", allowInsecure)
             val alpnList = if (profile.alpn.isNotBlank()) {
                 profile.alpn.split(",").map { it.trim() }.filter { it.isNotEmpty() }
             } else {
