@@ -7,7 +7,6 @@ import com.xraypulse.app.model.TransportType
 import com.xraypulse.app.model.VpnProtocol
 import org.json.JSONObject
 import java.net.URI
-import java.net.URLDecoder
 import java.net.URLEncoder
 import java.nio.charset.StandardCharsets
 
@@ -96,7 +95,7 @@ object ShareUriParser {
         val uri = URI(uriPart.replace(" ", "%20"))
         val host = uriHost(uri) ?: return null
         val port = if (uri.port > 0) uri.port else 443
-        val uuid = decodeUserInfo(uri.rawUserInfo) ?: return null
+        val uuid = percentDecode(uri.rawUserInfo) ?: return null
         val query = parseQueryParams(uri.rawQuery)
         val name = decodeFragmentName(frag) ?: "$host:$port"
 
@@ -199,7 +198,7 @@ object ShareUriParser {
         val uri = URI(uriPart.replace(" ", "%20"))
         val host = uriHost(uri) ?: return null
         val port = if (uri.port > 0) uri.port else 443
-        val password = decodeUserInfo(uri.rawUserInfo) ?: return null
+        val password = percentDecode(uri.rawUserInfo) ?: return null
         val query = parseQueryParams(uri.rawQuery)
         val name = decodeFragmentName(frag) ?: "$host:$port"
 
@@ -250,7 +249,7 @@ object ShareUriParser {
         val uri = URI(uriPart.replace(" ", "%20"))
         val host = uriHost(uri) ?: return null
         val port = if (uri.port > 0) uri.port else 443
-        val auth = decodeUserInfo(uri.rawUserInfo) ?: return null
+        val auth = percentDecode(uri.rawUserInfo) ?: return null
         val query = parseQueryParams(uri.rawQuery)
         val name = decodeFragmentName(frag) ?: "$host:$port"
 
@@ -368,17 +367,17 @@ object ShareUriParser {
         uri.host?.trim('[', ']')?.takeIf { it.isNotBlank() }
 
     private fun decodeFragmentName(frag: String?): String? =
-        frag?.let { urlDecode(it) }?.trim()?.takeIf { it.isNotBlank() }
+        frag?.let { percentDecode(it) }?.trim()?.takeIf { it.isNotBlank() }
 
     /**
-     * Decodes the credential part of a share URI exactly once.
+     * Decodes a percent-encoded part of a share URI exactly once.
      *
      * Uses [URI.rawUserInfo] (still percent-encoded) instead of [URI.userInfo]
      * (already decoded by java.net.URI), so a "%25" in the source is never
      * decoded twice, and unlike URLDecoder it does NOT turn "+" into a space
-     * (credentials legitimately contain literal plus signs).
+     * (credentials and query values legitimately contain literal plus signs).
      */
-    private fun decodeUserInfo(rawUserInfo: String?): String? {
+    private fun percentDecode(encoded: String?): String? {
         val encoded = rawUserInfo?.takeIf { it.isNotBlank() } ?: return null
         if (!encoded.contains('%')) return encoded
         return runCatching {
@@ -424,11 +423,14 @@ object ShareUriParser {
 
     private fun parseQueryParams(rawQuery: String?): Map<String, String> {
         if (rawQuery.isNullOrBlank()) return emptyMap()
+        // Same percent-decoding as the credential part: URLDecoder would turn
+        // "+" into a space and break path, extra, serviceName, etc.
         return rawQuery.split("&")
             .mapNotNull { pair ->
                 val idx = pair.indexOf('=')
                 if (idx <= 0) null
-                else urlDecode(pair.substring(0, idx)) to urlDecode(pair.substring(idx + 1))
+                else (percentDecode(pair.substring(0, idx)) ?: pair.substring(0, idx)) to
+                    (percentDecode(pair.substring(idx + 1)) ?: pair.substring(idx + 1))
             }.toMap()
     }
 
@@ -440,9 +442,6 @@ object ShareUriParser {
 
     private fun formatHost(host: String): String =
         if (host.contains(":") && !host.startsWith("[")) "[$host]" else host
-
-    private fun urlDecode(value: String): String =
-        runCatching { URLDecoder.decode(value, "UTF-8") }.getOrDefault(value)
 
     private fun urlEncode(value: String): String =
         runCatching { URLEncoder.encode(value, "UTF-8").replace("+", "%20") }.getOrDefault(value)

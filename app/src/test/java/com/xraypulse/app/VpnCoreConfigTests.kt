@@ -471,4 +471,17 @@ class VpnCoreConfigTests {
         }
         assertTrue("expected a domain direct rule after the http-inbound rule", directIdx > 0)
     }
+
+    @Test
+    fun `plus signs in query params and fragment are preserved as plus`() {
+        val uri = "vless://11111111-2222-3333-4444-555555555555@example.com:443" +
+            "?type=ws&security=tls&path=%2Fa+b%2Fc&serviceName=srv+1#Node+1"
+        val parsed = ShareUriParser.parseSingle(uri)
+        assertNotNull(parsed)
+        parsed!!
+        assertEquals("/a+b/c", parsed.path)
+        assertEquals("srv+1", parsed.serviceName)
+        assertEquals("Node+1", parsed.name)
+        assertEquals("ws", parsed.transport.value)
+    }
 }
