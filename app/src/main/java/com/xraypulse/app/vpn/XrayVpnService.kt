@@ -248,7 +248,14 @@ class XrayVpnService : VpnService() {
                     return@withLock
                 }
 
-                waitForLocalSocksPort(effectiveSocksPort)
+                if (!waitForLocalSocksPort(effectiveSocksPort)) {
+                    VpnSessionManager.appendLog("Local SOCKS port " + effectiveSocksPort + " never became ready")
+                    VpnSessionManager.setError(getString(R.string.error_socks_port_timeout))
+                    tearDownTunAndEngines()
+                    stopForeground(STOP_FOREGROUND_REMOVE)
+                    stopSelf()
+                    return@withLock
+                }
 
                 if (myGeneration != tunnelGeneration.get()) {
                     tearDownTunAndEngines()
@@ -284,7 +291,14 @@ class XrayVpnService : VpnService() {
                     }
                     delay(50L)
                 }
-                if (!engineReady) return@withLock
+                if (!engineReady) {
+                    VpnSessionManager.appendLog("Tunnel engine did not report stats within timeout")
+                    VpnSessionManager.setError(getString(R.string.error_tunnel_engine_timeout))
+                    tearDownTunAndEngines()
+                    stopForeground(STOP_FOREGROUND_REMOVE)
+                    stopSelf()
+                    return@withLock
+                }
 
                 VpnSessionManager.setConnected()
                 val notifManager = getSystemService(NotificationManager::class.java)
@@ -365,7 +379,8 @@ class XrayVpnService : VpnService() {
         hevJob = null
     }
 
-    private suspend fun waitForLocalSocksPort(port: Int) {
+    /** Waits until the local SOCKS port accepts connections. False on timeout. */
+    private suspend fun waitForLocalSocksPort(port: Int): Boolean {
         val deadline = System.currentTimeMillis() + 1500L
         while (System.currentTimeMillis() < deadline) {
             val ready = runCatching {
@@ -374,9 +389,10 @@ class XrayVpnService : VpnService() {
                 }
                 true
             }.getOrDefault(false)
-            if (ready) return
+            if (ready) return true
             delay(30L)
         }
+        return false
     }
 
     /**
