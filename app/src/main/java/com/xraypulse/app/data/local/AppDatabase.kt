@@ -46,7 +46,9 @@ class VpnTypeConverters {
         RoutingRuleEntity::class
     ],
     version = 3,
-    exportSchema = true
+    // exportSchema stays off: Room 2.7 + KSP2 schema export crashes with
+    // kotlinx.serialization JsonDecodingException on this toolchain.
+    exportSchema = false
 )
 @TypeConverters(VpnTypeConverters::class)
 abstract class AppDatabase : RoomDatabase() {

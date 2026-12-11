@@ -5,11 +5,6 @@ plugins {
   alias(libs.plugins.google.devtools.ksp)
 }
 
-ksp {
-  // Room schema history is exported for future migration tests.
-  arg("room.schemaLocation", "$projectDir/schemas")
-}
-
 android {
   namespace = "com.xraypulse.app"
   // Compose 1.13.x (BOM 2026.12.00) and core-ktx 1.19 require compileSdk 37.
