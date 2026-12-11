@@ -362,4 +362,26 @@ class VpnCoreConfigTests {
     assertEquals("pass%word", p!!.credential)
   }
 
+  @Test
+  fun `hev tunnel config enforces minimum mtu of 1280`() {
+    val base = com.xraypulse.app.vpn.VpnLaunchPayload(
+      profileId = 1L,
+      profileName = "P",
+      protocol = com.xraypulse.app.model.VpnProtocol.VLESS,
+      endpoint = "a.example.com:443",
+      configJson = "{}",
+      primaryDns = "1.1.1.1",
+      secondaryDns = "",
+      socksPort = 10808,
+      mtu = 1200,
+      enableIpv6 = true,
+      splitTunnelMode = com.xraypulse.app.model.SplitTunnelMode.DISABLED,
+      splitTunnelPackages = emptySet()
+    )
+    val clamped = com.xraypulse.app.vpn.XrayVpnService.buildHevTunnelConfigYaml(base)
+    assertTrue("mtu below 1280 must be raised, got: " + clamped, clamped.contains("mtu: 1280"))
+    val kept = com.xraypulse.app.vpn.XrayVpnService.buildHevTunnelConfigYaml(base.copy(mtu = 1400))
+    assertTrue("valid mtu must be kept", kept.contains("mtu: 1400"))
+  }
+
 }

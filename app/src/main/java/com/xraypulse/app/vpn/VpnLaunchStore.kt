@@ -85,7 +85,7 @@ object VpnLaunchStore {
                 primaryDns = json.optString("primaryDns", "1.1.1.1"),
                 secondaryDns = json.optString("secondaryDns", "8.8.8.8"),
                 socksPort = json.optInt("socksPort", 10808),
-                mtu = json.optInt("mtu", 1500).coerceIn(1200, 9000),
+                mtu = json.optInt("mtu", 1500).coerceIn(1280, 9000),
                 enableIpv6 = json.optBoolean("enableIpv6", false),
                 splitTunnelMode = runCatching { SplitTunnelMode.valueOf(json.getString("splitTunnelMode")) }
                     .getOrDefault(SplitTunnelMode.DISABLED),

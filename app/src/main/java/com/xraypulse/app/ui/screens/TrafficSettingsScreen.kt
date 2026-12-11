@@ -151,7 +151,7 @@ fun TrafficSettingsContent(
     }
 
     // MTU draft state
-    var mtuValue by remember(settings.mtu) { mutableIntStateOf(settings.mtu.coerceIn(1200, 9000)) }
+    var mtuValue by remember(settings.mtu) { mutableIntStateOf(settings.mtu.coerceIn(1280, 9000)) }
 
     // Auto-update draft state
     var autoUpdateEnabled by remember(settings.autoUpdateSubscriptions) {
@@ -487,7 +487,7 @@ fun TrafficSettingsContent(
                         magnetRadius = 0.025f,
                         editableValue = EditableSliderValue(
                             value = mtuValue,
-                            min = 1200,
+                            min = 1280,
                             max = 9000,
                             onCommit = { v ->
                                 mtuValue = v
@@ -818,9 +818,9 @@ private fun parseDashRange(
 private val MTU_MAGNETS = setOf(1280, 1400, 1500, 8500)
 
 private fun mtuToFraction(mtu: Int): Float {
-    val clamped = mtu.coerceIn(1200, 9000)
+    val clamped = mtu.coerceIn(1280, 9000)
     return if (clamped <= 1600) {
-        ((clamped - 1200) / 400f) * 0.6f
+        ((clamped - 1280) / 320f) * 0.6f
     } else {
         0.6f + ((clamped - 1600) / 7400f) * 0.4f
     }
@@ -835,8 +835,8 @@ private fun fractionToMtu(fraction: Float): Int {
     }
     return if (f <= 0.6f) {
         val t = f / 0.6f
-        val raw = 1200 + (t * 400f).roundToInt()
-        ((raw + 5) / 10 * 10).coerceIn(1200, 1600)
+        val raw = 1280 + (t * 320f).roundToInt()
+        ((raw + 5) / 10 * 10).coerceIn(1280, 1600)
     } else {
         val t = (f - 0.6f) / 0.4f
         val raw = 1600 + (t * 7400f).roundToInt()

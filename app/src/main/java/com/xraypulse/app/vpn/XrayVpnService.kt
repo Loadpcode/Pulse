@@ -317,7 +317,7 @@ class XrayVpnService : VpnService() {
 
     private fun establishTun(payload: VpnLaunchPayload): ParcelFileDescriptor? {
         return runCatching {
-            val effectiveMtu = payload.mtu.coerceIn(1200, 9000)
+            val effectiveMtu = payload.mtu.coerceIn(1280, 9000)
             val builder = Builder()
                 .setSession("XRay Pulse")
                 .setMtu(effectiveMtu)
@@ -683,7 +683,7 @@ class XrayVpnService : VpnService() {
         private const val MAX_TAIL_TOTAL_BYTES = 2L * 1024L * 1024L
 
         internal fun buildHevTunnelConfigYaml(payload: VpnLaunchPayload, localSecret: String = ""): String {
-            val effectiveMtu = payload.mtu.coerceIn(1200, 9000)
+            val effectiveMtu = payload.mtu.coerceIn(1280, 9000)
             val effectiveSocksPort = payload.socksPort.coerceIn(1024, 65535)
             return buildString {
                 appendLine("tunnel:")
