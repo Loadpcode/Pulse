@@ -2,6 +2,7 @@ package com.xraypulse.app.data.local
 
 import android.content.Context
 import androidx.datastore.core.DataStore
+import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
@@ -9,7 +10,6 @@ import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.core.stringSetPreferencesKey
-import androidx.datastore.preferences.preferencesDataStore
 import com.xraypulse.app.model.AppLanguage
 import com.xraypulse.app.model.AppSettings
 import com.xraypulse.app.model.AppThemeMode
@@ -22,11 +22,35 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
+import java.io.File
 
-private val Context.settingsDataStore: DataStore<Preferences> by preferencesDataStore(name = "xray_pulse_settings")
+/**
+ * DataStore singleton shared by BOTH app processes.
+ *
+ * preferencesDataStore is single-process only: the :vpn process opening the
+ * same file could read stale values or crash with a duplicate-store error.
+ * PreferenceDataStoreFactory.createWithProcessScope uses file locking so the
+ * main process and :vpn see consistent settings. The file path matches the
+ * location the previous single-process delegate used, so existing data is
+ * preserved.
+ */
+private val settingsStoreLock = Any()
+
+@Volatile
+private var settingsStoreInstance: DataStore<Preferences>? = null
+
+private fun settingsDataStore(context: Context): DataStore<Preferences> {
+    return settingsStoreInstance ?: synchronized(settingsStoreLock) {
+        settingsStoreInstance ?: PreferenceDataStoreFactory.createWithProcessScope(
+            produceFile = {
+                File(context.applicationContext.filesDir, "datastore/xray_pulse_settings.preferences_pb")
+            }
+        ).also { settingsStoreInstance = it }
+    }
+}
 
 class SettingsDataStore(context: Context) {
-    private val dataStore = context.applicationContext.settingsDataStore
+    private val dataStore = settingsDataStore(context)
 
     private object Keys {
         val SELECTED_PROFILE_ID = longPreferencesKey("selected_profile_id")
