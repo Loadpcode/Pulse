@@ -408,6 +408,16 @@ object XrayConfigBuilder {
     ): JSONObject {
         val rules = JSONArray()
 
+        // App-internal traffic must always follow the proxy: the local HTTP
+        // inbound is used for subscription sync, and a direct rule that matches
+        // the subscription host (e.g. geosite:ru) must not send it around the
+        // tunnel. This rule is intentionally first.
+        rules.put(JSONObject().apply {
+            put("type", "field")
+            put("inboundTag", JSONArray(listOf("http")))
+            put("outboundTag", "proxy")
+        })
+
         // Always apply enabled user custom rules first (highest priority)
         val activeRules = customRules.filter { it.enabled && it.pattern.isNotBlank() }
         for (rule in activeRules) {

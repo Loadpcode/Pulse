@@ -442,4 +442,33 @@ class VpnCoreConfigTests {
     assertEquals("11111111-2222-3333-4444-555555555555", settings.getString("id"))
   }
 
+    @Test
+    fun `local http inbound is routed to proxy before any other rule`() {
+        val profile = com.xraypulse.app.data.local.ServerProfileEntity(
+            name = "Pin",
+            protocol = VpnProtocol.VLESS,
+            address = "pin.example.com",
+            port = 443,
+            credential = "11111111-2222-3333-4444-555555555555",
+            security = SecurityType.TLS
+        )
+        val json = JSONObject(
+            XrayConfigBuilder.buildFullConfig(
+                profile = profile,
+                settings = AppSettings(routingPreset = RoutingPreset.BYPASS_RU),
+                customRules = emptyList()
+            )
+        )
+        val rules = json.getJSONObject("routing").getJSONArray("rules")
+        assertTrue(rules.length() >= 2)
+        val first = rules.getJSONObject(0)
+        assertEquals("proxy", first.getString("outboundTag"))
+        assertEquals("http", first.getJSONArray("inboundTag").getString(0))
+        // The geosite:ru direct rule must come after the app-internal rule
+        val directIdx = (1 until rules.length()).indexOfFirst { idx ->
+            val r = rules.getJSONObject(idx)
+            r.optString("outboundTag") == "direct" && r.optJSONArray("domain") != null
+        }
+        assertTrue("expected a domain direct rule after the http-inbound rule", directIdx > 0)
+    }
 }
