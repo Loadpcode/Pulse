@@ -48,6 +48,9 @@ class VpnTypeConverters {
     version = 4,
     // exportSchema stays off: Room 2.7 + KSP2 schema export crashes with
     // kotlinx.serialization JsonDecodingException on this toolchain.
+    // TODO: re-check with a newer Room/KSP pair before enabling; until then
+    // every migration (1→2→3→4) is covered by a manual Robolectric migration
+    // test in ExampleRobolectricTest instead of a generated schema.
     exportSchema = false
 )
 @TypeConverters(VpnTypeConverters::class)
