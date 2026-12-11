@@ -111,7 +111,6 @@ fun SettingsScreen(
     onBypassLanChange: (Boolean) -> Unit,
     onMtuChange: (Int) -> Unit,
     onPreferIpv6Change: (Boolean) -> Unit,
-    onVerboseLogChange: (Boolean) -> Unit,
     onSaveAutoUpdate: (Boolean, Boolean, Boolean, Int) -> Unit,
     onEnsureAppsLoaded: () -> Unit,
     onSplitModeChange: (SplitTunnelMode) -> Unit,
@@ -286,7 +285,6 @@ fun SettingsScreen(
                             onBypassLanChange = onBypassLanChange,
                             onMtuChange = onMtuChange,
                             onPreferIpv6Change = onPreferIpv6Change,
-                            onVerboseLogChange = onVerboseLogChange,
                             onSaveAutoUpdate = onSaveAutoUpdate,
                             onOpenAppRouting = { openDetailPane(SettingsDetailPane.APP_ROUTING) },
                             modifier = Modifier.fillMaxSize()

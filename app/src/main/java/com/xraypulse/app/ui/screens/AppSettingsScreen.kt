@@ -51,6 +51,7 @@ fun AppSettingsScreen(
     onDynamicColorChange: (Boolean) -> Unit,
     onLanguageChange: (AppLanguage) -> Unit,
     onMarqueeChange: (Boolean) -> Unit,
+    onVerboseLogChange: (Boolean) -> Unit,
     onOpenVisualSettings: () -> Unit,
     onBack: () -> Unit,
     modifier: Modifier = Modifier
@@ -89,6 +90,7 @@ fun AppSettingsScreen(
             onDynamicColorChange = onDynamicColorChange,
             onLanguageChange = onLanguageChange,
             onMarqueeChange = onMarqueeChange,
+            onVerboseLogChange = onVerboseLogChange,
             onOpenVisualSettings = onOpenVisualSettings,
             modifier = Modifier
                 .fillMaxSize()
@@ -104,6 +106,7 @@ fun AppSettingsContent(
     onDynamicColorChange: (Boolean) -> Unit,
     onLanguageChange: (AppLanguage) -> Unit,
     onMarqueeChange: (Boolean) -> Unit,
+    onVerboseLogChange: (Boolean) -> Unit,
     onOpenVisualSettings: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -184,6 +187,46 @@ fun AppSettingsContent(
                             )
                         }
                     }
+                }
+            }
+
+            // Logging Card (verbose Xray log)
+            Surface(
+                shape = RoundedCornerShape(24.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                border = BorderStroke(1.5.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.3f)),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(18.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .padding(end = 12.dp),
+                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
+                        Text(
+                            text = stringResource(R.string.label_verbose_log),
+                            style = MaterialTheme.typography.titleMedium
+                        )
+                        Text(
+                            text = stringResource(R.string.label_verbose_log_desc),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Switch(
+                        checked = settings.verboseLogging,
+                        onCheckedChange = onVerboseLogChange,
+                        modifier = Modifier
+                            .tvFocusHighlight(cornerRadius = 18.dp)
+                            .testTag("app_settings_verbose_log_switch")
+                    )
                 }
             }
 

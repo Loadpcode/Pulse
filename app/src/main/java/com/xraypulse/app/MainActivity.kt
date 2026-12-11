@@ -646,7 +646,6 @@ private fun XRayPulseSingleRoot(
                     onBypassLanChange = settingsViewModel::setBypassLan,
                     onMtuChange = settingsViewModel::setMtu,
                     onPreferIpv6Change = settingsViewModel::setEnableIpv6,
-                    onVerboseLogChange = settingsViewModel::setVerboseLogging,
                     onSaveAutoUpdate = settingsViewModel::setAutoUpdateSettings,
                     onEnsureAppsLoaded = settingsViewModel::ensureAppsLoaded,
                     onSplitModeChange = settingsViewModel::setSplitTunnelMode,
@@ -695,6 +694,7 @@ private fun XRayPulseSingleRoot(
                     onDynamicColorChange = settingsViewModel::setDynamicColor,
                     onLanguageChange = settingsViewModel::setLanguage,
                     onMarqueeChange = settingsViewModel::setMarqueeEnabled,
+                    onVerboseLogChange = settingsViewModel::setVerboseLogging,
                     onOpenVisualSettings = { navController.navigate(VisualSettingsRoute) },
                     onBack = { navController.popBackStack() }
                 )
@@ -708,7 +708,6 @@ private fun XRayPulseSingleRoot(
                     onBypassLanChange = settingsViewModel::setBypassLan,
                     onMtuChange = settingsViewModel::setMtu,
                     onPreferIpv6Change = settingsViewModel::setEnableIpv6,
-                    onVerboseLogChange = settingsViewModel::setVerboseLogging,
                     onSaveAutoUpdate = settingsViewModel::setAutoUpdateSettings,
                     onOpenAppRouting = { navController.navigate(AppRoutingRoute) },
                     onBack = { navController.popBackStack() }

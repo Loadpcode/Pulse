@@ -482,16 +482,30 @@ class XrayVpnService : VpnService() {
 
     private fun emitXrayLogLines(text: String): Int {
         val lines = text.split('\n').map { it.trim() }.filter { it.isNotEmpty() }
-        var emitted = 0
+        var emittedChars = 0
+        var regularEmitted = 0
+        var suppressed = 0
         for (line in lines) {
-            if (emitted >= MAX_TAIL_LINES_PER_TICK) {
-                VpnSessionManager.appendLog("[xray] (" + (lines.size - emitted) + " more lines suppressed)")
-                break
+            // Errors, warnings and crashes are important: never suppress them.
+            val important = line.contains("error", ignoreCase = true) ||
+                line.contains("warn", ignoreCase = true) ||
+                line.contains("exception", ignoreCase = true)
+            if (!important) {
+                if (regularEmitted >= MAX_TAIL_LINES_PER_TICK) {
+                    suppressed++
+                    continue
+                }
+                regularEmitted++
             }
             VpnSessionManager.appendLog("[xray] " + line)
-            emitted++
+            emittedChars += line.length
         }
-        return lines.take(emitted).sumOf { it.length }
+        if (suppressed > 0) {
+            val note = "[xray] (" + suppressed + " routine lines suppressed)"
+            VpnSessionManager.appendLog(note)
+            emittedChars += note.length
+        }
+        return emittedChars
     }
 
     private fun writeHevTunnelConfig(payload: VpnLaunchPayload, localSecret: String): File {

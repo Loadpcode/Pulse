@@ -68,7 +68,6 @@ fun TrafficSettingsScreen(
     onBypassLanChange: (Boolean) -> Unit,
     onMtuChange: (Int) -> Unit,
     onPreferIpv6Change: (Boolean) -> Unit,
-    onVerboseLogChange: (Boolean) -> Unit,
     onSaveAutoUpdate: (Boolean, Boolean, Boolean, Int) -> Unit,
     onOpenAppRouting: () -> Unit,
     onBack: () -> Unit,
@@ -109,7 +108,6 @@ fun TrafficSettingsScreen(
             onBypassLanChange = onBypassLanChange,
             onMtuChange = onMtuChange,
             onPreferIpv6Change = onPreferIpv6Change,
-            onVerboseLogChange = onVerboseLogChange,
             onSaveAutoUpdate = onSaveAutoUpdate,
             onOpenAppRouting = onOpenAppRouting,
             modifier = Modifier
@@ -127,7 +125,6 @@ fun TrafficSettingsContent(
     onBypassLanChange: (Boolean) -> Unit,
     onMtuChange: (Int) -> Unit,
     onPreferIpv6Change: (Boolean) -> Unit,
-    onVerboseLogChange: (Boolean) -> Unit,
     onSaveAutoUpdate: (Boolean, Boolean, Boolean, Int) -> Unit,
     onOpenAppRouting: () -> Unit,
     modifier: Modifier = Modifier
@@ -533,36 +530,6 @@ fun TrafficSettingsContent(
                             modifier = Modifier
                                 .tvFocusHighlight(cornerRadius = 18.dp)
                                 .testTag("traffic_ipv6_switch")
-                        )
-                    }
-                }
-            }
-
-            // 5b. Verbose logging (Xray loglevel debug)
-            item(key = "card_verbose_log") {
-                TrafficSectionCard {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
-                            Text(
-                                text = stringResource(R.string.label_verbose_log),
-                                style = MaterialTheme.typography.titleMedium
-                            )
-                            Text(
-                                text = stringResource(R.string.label_verbose_log_desc),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                        Switch(
-                            checked = settings.verboseLogging,
-                            onCheckedChange = onVerboseLogChange,
-                            modifier = Modifier
-                                .tvFocusHighlight(cornerRadius = 18.dp)
-                                .testTag("traffic_verbose_log_switch")
                         )
                     }
                 }
