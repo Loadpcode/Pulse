@@ -650,7 +650,7 @@ class ExampleRobolectricTest {
         .parseBulk("vless://11111111-1111-1111-1111-111111111111@a.example.com:443?security=tls#Alpha")
       assertEquals(1, parsed.size)
       val alpha = parsed.first().copy(subscriptionId = subId)
-      db.serverProfileDao().insertAll(listOf(alpha))
+      val alphaId = db.serverProfileDao().insertAll(listOf(alpha)).first()
       assertEquals(1, db.serverProfileDao().getAllOnce().size)
 
       val error = runCatching {
@@ -667,7 +667,7 @@ class ExampleRobolectricTest {
         error?.message
       )
       assertEquals("existing profile must survive a failed sync", 1, db.serverProfileDao().getAllOnce().size)
-      assertEquals(alpha.id, db.serverProfileDao().getAllOnce().first().id)
+      assertEquals(alphaId, db.serverProfileDao().getAllOnce().first().id)
     } finally {
       db.close()
     }

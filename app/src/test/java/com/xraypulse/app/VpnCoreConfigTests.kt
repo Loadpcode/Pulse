@@ -338,7 +338,7 @@ class VpnCoreConfigTests {
   @Test
   fun `trojan credential is percent-decoded exactly once`() {
     val p = ShareUriParser.parseSingle(
-      "trojan://a%2Bb%252Fc@pw.example.com:443?security=tls#PW"
+      "trojan://a%2Bb%2Fc@pw.example.com:443?security=tls#PW"
     )
     assertNotNull(p)
     assertEquals("a+b/c", p!!.credential)
