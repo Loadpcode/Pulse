@@ -7,6 +7,7 @@ import androidx.lifecycle.viewModelScope
 import com.xraypulse.app.AppContainer
 import com.xraypulse.app.data.local.ServerProfileEntity
 import com.xraypulse.app.data.local.SubscriptionEntity
+import com.xraypulse.app.data.work.SubscriptionSyncScheduler
 import com.xraypulse.app.data.xray.XrayConfigBuilder
 import com.xraypulse.app.model.AppLanguage
 import com.xraypulse.app.model.AppSettings
@@ -22,7 +23,6 @@ import com.xraypulse.app.vpn.XrayVpnService
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -119,14 +119,7 @@ class ConnectViewModel(private val container: AppContainer) : ViewModel() {
     )
 
     private val initialLaunchSyncDone = MutableStateFlow(false)
-    private val scheduleResetTick = MutableStateFlow(0L)
     private var lastForegroundSyncElapsedMs: Long = -1L
-
-    private data class AutoScheduleConfig(
-        val enabled: Boolean,
-        val bySchedule: Boolean,
-        val intervalHours: Int
-    )
 
     init {
         viewModelScope.launch {
@@ -138,39 +131,20 @@ class ConnectViewModel(private val container: AppContainer) : ViewModel() {
             }
             initialLaunchSyncDone.value = true
         }
+        // Scheduled auto-update runs in WorkManager: periodic, network-
+        // constrained, and alive while the app UI is closed. The ViewModel
+        // only (re)schedules it when the relevant settings change; manual and
+        // on-launch syncs stay here.
         viewModelScope.launch {
-            initialLaunchSyncDone.first { it }
-            val scheduleConfigFlow = container.settingsRepository.settingsFlow
-                .map {
-                    AutoScheduleConfig(
-                        enabled = it.autoUpdateSubscriptions,
-                        bySchedule = it.autoUpdateBySchedule,
-                        intervalHours = it.autoUpdateIntervalHours
-                    )
+            container.settingsRepository.settingsFlow
+                .distinctUntilChanged { old, new ->
+                    old.autoUpdateSubscriptions == new.autoUpdateSubscriptions &&
+                        old.autoUpdateBySchedule == new.autoUpdateBySchedule &&
+                        old.autoUpdateIntervalHours == new.autoUpdateIntervalHours
                 }
-                .distinctUntilChanged()
-            val httpsSubCountFlow = container.profileRepository.subscriptionsFlow
-                .map { list -> list.count { it.url.startsWith("https://", ignoreCase = true) } }
-                .distinctUntilChanged()
-
-            combine(scheduleConfigFlow, httpsSubCountFlow, scheduleResetTick) { config, subCount, _ ->
-                config to subCount
-            }.collectLatest { (config, subCount) ->
-                if (!config.enabled || !config.bySchedule || subCount <= 0) return@collectLatest
-                while (true) {
-                    val remainingMs = container.profileRepository.nextAutoUpdateDelayMs(config.intervalHours)
-                        ?: break
-                    if (remainingMs > 0L) {
-                        delay(remainingMs.coerceAtMost(15 * 60_000L))
-                    } else {
-                        val updated = container.profileRepository.syncDueSubscriptions(config.intervalHours)
-                        if (updated == 0) {
-                            // Backoff if sync failed (e.g. offline) so we do not tight-loop
-                            delay(5 * 60_000L)
-                        }
-                    }
+                .collect { settings ->
+                    SubscriptionSyncScheduler.scheduleFromSettings(container.appContext, settings)
                 }
-            }
         }
     }
 
@@ -187,10 +161,7 @@ class ConnectViewModel(private val container: AppContainer) : ViewModel() {
                 return@launch
             }
             lastForegroundSyncElapsedMs = nowElapsed
-            val updated = container.profileRepository.syncAllAutoSubscriptions()
-            if (updated > 0) {
-                scheduleResetTick.update { it + 1L }
-            }
+            container.profileRepository.syncAllAutoSubscriptions()
         }
     }
 
@@ -221,11 +192,7 @@ class ConnectViewModel(private val container: AppContainer) : ViewModel() {
             } ?: current.subscriptions.firstOrNull()
 
             val result = if (targetSub != null) {
-                container.profileRepository.syncSubscription(targetSub).also { res ->
-                    if (res.isSuccess) {
-                        scheduleResetTick.update { it + 1L }
-                    }
-                }
+                container.profileRepository.syncSubscription(targetSub)
             } else {
                 Result.success(0)
             }

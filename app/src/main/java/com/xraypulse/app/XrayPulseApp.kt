@@ -1,6 +1,7 @@
 package com.xraypulse.app
 
 import android.app.Application
+import android.content.Context
 import android.os.Build
 import android.util.Log
 import com.xraypulse.app.data.local.AppDatabase
@@ -14,7 +15,7 @@ import com.xraypulse.app.vpn.XrayCoreBridge
 import java.io.File
 
 class AppContainer(application: Application) {
-    private val appContext = application.applicationContext
+    val appContext: Context = application.applicationContext
     private val database by lazy { AppDatabase.getInstance(appContext) }
     private val settingsDataStore by lazy { SettingsDataStore(appContext) }
     val vpnPingClient by lazy { VpnPingClient(appContext) }
