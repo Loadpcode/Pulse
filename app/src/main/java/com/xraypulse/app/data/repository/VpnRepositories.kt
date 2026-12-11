@@ -312,12 +312,26 @@ class ProfileRepository(
 
         val nextBaseOrder = (previousOrderByKey.values.maxOrNull() ?: -1) + 1
         var appendCounter = 0
+        val previousByKey = previousProfiles.associateBy { profileOrderKey(it) }
         val orderedProfiles = profiles.map { p ->
-            val preserved = previousOrderByKey[profileOrderKey(p)]
-            p.copy(sortOrder = preserved ?: (nextBaseOrder + appendCounter++))
+            val key = profileOrderKey(p)
+            val preserved = previousOrderByKey[key]
+            val previous = previousByKey[key]
+            if (previous != null) {
+                // Same server as before: keep its id, sort position and measured
+                // latency so the UI and selection stay stable across syncs.
+                p.copy(
+                    id = previous.id,
+                    sortOrder = preserved ?: previous.sortOrder,
+                    latencyMs = previous.latencyMs,
+                    updatedAt = previous.updatedAt
+                )
+            } else {
+                p.copy(sortOrder = preserved ?: (nextBaseOrder + appendCounter++))
+            }
         }
 
-        val insertedIds = profileDao.replaceSubscriptionProfiles(subscriptionId, orderedProfiles)
+        val insertedIds = profileDao.upsertSubscriptionProfiles(subscriptionId, orderedProfiles)
 
         val shouldReplaceName = titleHeader != null &&
             (existing.name == fallbackName || existing.name == "Subscription")
@@ -351,6 +365,10 @@ class ProfileRepository(
             if (!hasValidCurrentSelection || selectIfAdded) {
                 settingsDataStore.setSelectedProfileId(insertedIds.first())
             }
+        }
+        val lastConnected = settingsDataStore.getOnce().lastConnectedProfileId
+        if (lastConnected != null && profileDao.getById(lastConnected) == null) {
+            settingsDataStore.setLastConnectedProfileId(null)
         }
         orderedProfiles.size
     }

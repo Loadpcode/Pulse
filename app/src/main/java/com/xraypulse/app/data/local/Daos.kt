@@ -55,6 +55,28 @@ interface ServerProfileDao {
         deleteBySubscription(subscriptionId)
         return if (profiles.isNotEmpty()) insertAll(profiles) else emptyList()
     }
+
+    /**
+     * Upsert profiles of a subscription while preserving ids of servers that are
+     * still present (keeps measured latency and the selected/last-connected
+     * profile stable) and deleting only the profiles that disappeared from the
+     * subscription.
+     */
+    @Transaction
+    suspend fun upsertSubscriptionProfiles(
+        subscriptionId: Long,
+        profiles: List<ServerProfileEntity>
+    ): List<Long> {
+        val incomingIds = profiles.map { it.id }.filter { it != 0L }.toSet()
+        if (incomingIds.isEmpty()) {
+            deleteBySubscription(subscriptionId)
+        } else {
+            getAllOnce()
+                .filter { it.subscriptionId == subscriptionId && it.id !in incomingIds }
+                .forEach { deleteById(it.id) }
+        }
+        return if (profiles.isNotEmpty()) insertAll(profiles) else emptyList()
+    }
 }
 
 @Dao

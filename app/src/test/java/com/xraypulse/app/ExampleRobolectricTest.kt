@@ -673,4 +673,51 @@ class ExampleRobolectricTest {
     }
   }
 
+  @Test
+  fun `subscription resync preserves profile ids latency and selection`() = runBlocking {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    val db = androidx.room.Room.inMemoryDatabaseBuilder(
+      context,
+      com.xraypulse.app.data.local.AppDatabase::class.java
+    ).allowMainThreadQueries().build()
+    val store = SettingsDataStore(context)
+    val repo = com.xraypulse.app.data.repository.ProfileRepository(
+      db.serverProfileDao(),
+      db.subscriptionDao(),
+      store,
+      com.xraypulse.app.vpn.VpnPingClient(context)
+    )
+    try {
+      val subId = db.subscriptionDao().insert(
+        com.xraypulse.app.data.local.SubscriptionEntity(name = "Sub", url = "https://example.com/sub")
+      )
+      val alphaUri = "vless://11111111-1111-1111-1111-111111111111@a.example.com:443?security=tls#Alpha"
+      val betaUri = "vless://22222222-2222-2222-2222-222222222222@b.example.com:443?security=tls#Beta"
+      val alpha = com.xraypulse.app.data.parser.ShareUriParser
+        .parseBulk(alphaUri).first().copy(subscriptionId = subId)
+      val alphaId = db.serverProfileDao().insertAll(listOf(alpha)).first()
+      db.serverProfileDao().updateLatency(alphaId, 123L)
+      store.setSelectedProfileId(alphaId)
+
+      val resyncProfiles = com.xraypulse.app.data.parser.ShareUriParser
+        .parseBulk(alphaUri + "\n" + betaUri)
+        .map { it.copy(subscriptionId = subId) }
+      val count = repo.applySyncedSubscriptionResult(
+        subscriptionId = subId,
+        fallbackName = "Sub",
+        profiles = resyncProfiles
+      )
+      assertEquals(2, count)
+
+      val after = db.serverProfileDao().getAllOnce()
+      assertEquals(2, after.size)
+      val alphaAfter = after.first { it.name == "Alpha" }
+      assertEquals("id must be preserved for the same server", alphaId, alphaAfter.id)
+      assertTrue("latency must be preserved", alphaAfter.latencyMs == 123L)
+      assertEquals("selection must survive resync", alphaId, store.settingsFlow.first().selectedProfileId)
+    } finally {
+      db.close()
+    }
+  }
+
 }
