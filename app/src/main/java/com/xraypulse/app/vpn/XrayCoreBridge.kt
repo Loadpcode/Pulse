@@ -127,21 +127,49 @@ class XrayCoreBridge(private val context: Context) {
     }
 
     private fun extractAssetIfMissing(assetName: String, target: File) {
-        if (target.exists() && target.length() > 0L) return
+        val marker = File(target.parentFile, target.name + ".sha256")
+        val expectedSha = assetSha256(assetName)
+        // Re-extract when the bundled asset changed (new APK) or the marker is gone,
+        // so geoip/geosite never stay stale after an app update.
+        if (target.exists() && target.length() > 0L &&
+            expectedSha != null && marker.exists() &&
+            marker.readText().trim() == expectedSha
+        ) return
+        val tmp = File(target.parentFile, target.name + ".tmp")
         try {
             context.assets.open(assetName).use { input ->
-                target.outputStream().use { output ->
+                tmp.outputStream().use { output ->
                     input.copyTo(output)
                 }
             }
-            if (target.length() <= 0L) throw java.io.IOException("extracted file is empty")
+            if (tmp.length() <= 0L) throw java.io.IOException("extracted file is empty")
+            // Atomic publish: rename replaces the old file in one step, so a crash
+            // mid-write can never leave a truncated geo database behind.
+            if (!tmp.renameTo(target)) {
+                tmp.inputStream().use { ins -> target.outputStream().use { ins.copyTo(it) } }
+                tmp.delete()
+            }
+            expectedSha?.let { marker.writeText(it) }
         } catch (err: Exception) {
+            tmp.delete()
             target.delete()
             // Do not swallow: missing geoip/geosite breaks routing rules (geoip:private,
             // geoip:ru) and the core fails to start with an unclear error.
             throw java.io.IOException("Failed to extract $assetName from assets: " + err.message)
         }
     }
+
+    private fun assetSha256(assetName: String): String? = runCatching {
+        val digest = java.security.MessageDigest.getInstance("SHA-256")
+        context.assets.open(assetName).use { input ->
+            val buf = ByteArray(8192)
+            var read: Int
+            while (input.read(buf).also { read = it } >= 0) {
+                digest.update(buf, 0, read)
+            }
+        }
+        digest.digest().joinToString("") { String.format("%02x", it) }
+    }.getOrNull()
 
     companion object {
         const val DEFAULT_TEST_URL = "https://www.gstatic.com/generate_204"
