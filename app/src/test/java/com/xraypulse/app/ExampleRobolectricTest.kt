@@ -756,4 +756,59 @@ class ExampleRobolectricTest {
     com.xraypulse.app.vpn.LocalProxyState.clear(context)
   }
 
+  @Test
+  fun `launch profile resolver never falls back to an arbitrary server`() = runBlocking {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    val db = androidx.room.Room.inMemoryDatabaseBuilder(
+      context,
+      com.xraypulse.app.data.local.AppDatabase::class.java
+    ).allowMainThreadQueries().build()
+    try {
+      val dao = db.serverProfileDao()
+      val settings = com.xraypulse.app.model.AppSettings()
+
+      // Empty database: nothing to connect to at all
+      assertEquals(
+        com.xraypulse.app.vpn.LaunchProfileResolution.NoProfiles,
+        com.xraypulse.app.vpn.LaunchProfileResolver.resolve(dao, 0L, settings)
+      )
+
+      val insertedId = dao.insert(
+        com.xraypulse.app.data.local.ServerProfileEntity(
+          name = "Only",
+          protocol = com.xraypulse.app.model.VpnProtocol.VLESS,
+          address = "only.example.com",
+          port = 443,
+          credential = "11111111-1111-1111-1111-111111111111"
+        )
+      )
+
+      // A server exists but no explicit target resolves: must NOT auto-pick it
+      assertEquals(
+        com.xraypulse.app.vpn.LaunchProfileResolution.NoAutoTarget,
+        com.xraypulse.app.vpn.LaunchProfileResolver.resolve(dao, 0L, settings)
+      )
+      assertEquals(
+        com.xraypulse.app.vpn.LaunchProfileResolution.NoAutoTarget,
+        com.xraypulse.app.vpn.LaunchProfileResolver.resolve(dao, 999L, settings)
+      )
+
+      // Explicit requested id resolves
+      val found = com.xraypulse.app.vpn.LaunchProfileResolver.resolve(dao, insertedId, settings)
+      assertTrue(found is com.xraypulse.app.vpn.LaunchProfileResolution.Found)
+      assertEquals(
+        insertedId,
+        (found as com.xraypulse.app.vpn.LaunchProfileResolution.Found).profile.id
+      )
+
+      // Selected profile resolves
+      val viaSelected = com.xraypulse.app.vpn.LaunchProfileResolver.resolve(
+        dao, 0L, settings.copy(selectedProfileId = insertedId)
+      )
+      assertTrue(viaSelected is com.xraypulse.app.vpn.LaunchProfileResolution.Found)
+    } finally {
+      db.close()
+    }
+  }
+
 }

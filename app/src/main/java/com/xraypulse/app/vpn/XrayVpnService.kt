@@ -187,7 +187,9 @@ class XrayVpnService : VpnService() {
                 val payload = VpnLaunchStore.read(this@XrayVpnService, requestedProfileId)
                     ?: rebuildPayloadFromDatabase(requestedProfileId)
                 if (payload == null) {
-                    VpnSessionManager.setError(getString(R.string.error_no_profile_selected))
+                    if (VpnSessionManager.state.value.status != VpnStatus.ERROR) {
+                        VpnSessionManager.setError(getString(R.string.error_no_profile_selected))
+                    }
                     stopSelf()
                     return@withLock
                 }
@@ -343,12 +345,18 @@ class XrayVpnService : VpnService() {
         val db = com.xraypulse.app.data.local.AppDatabase.getInstance(this)
         val settings = runCatching { com.xraypulse.app.data.local.SettingsDataStore(this).getOnce() }
             .getOrDefault(com.xraypulse.app.model.AppSettings())
-        val dao = db.serverProfileDao()
-        val profile = (if (requestedProfileId > 0L) dao.getById(requestedProfileId) else null)
-            ?: settings.lastConnectedProfileId?.let { dao.getById(it) }
-            ?: settings.selectedProfileId?.let { dao.getById(it) }
-            ?: dao.getAllOnce().firstOrNull()
-            ?: return@runCatching null
+        // Never auto-connect to an arbitrary "first" server: Always-on VPN
+        // and system restarts only start with an explicitly chosen target.
+        val profile = when (val resolution = LaunchProfileResolver.resolve(
+            db.serverProfileDao(), requestedProfileId, settings
+        )) {
+            is LaunchProfileResolution.Found -> resolution.profile
+            LaunchProfileResolution.NoProfiles -> return@runCatching null
+            LaunchProfileResolution.NoAutoTarget -> {
+                VpnSessionManager.setError(getString(R.string.error_no_profile_for_autoconnect))
+                return@runCatching null
+            }
+        }
         val customRules = db.routingRuleDao().getEnabledOnce()
         val configJson = com.xraypulse.app.data.xray.XrayConfigBuilder
             .buildFullConfig(profile, settings, customRules)

@@ -29,6 +29,7 @@
     <string name="error_no_profile_selected">Select or add a server profile first.</string>
     <string name="error_insecure_tls_unsupported">Insecure TLS (allowInsecure) is not supported by the Xray core. Disable "Insecure" for this profile or in app settings.</string>
     <string name="error_sub_no_servers">The subscription does not contain any recognizable servers. Existing servers were kept.</string>
+    <string name="error_no_profile_for_autoconnect">No server is selected for automatic connection. Open the app, select a server, then enable Always-on VPN.</string>
     <string name="error_socks_port_timeout">Xray core did not open the local proxy port in time. Connection was cancelled.</string>
     <string name="error_tunnel_engine_timeout">VPN tunnel engine did not start in time. Connection was cancelled.</string>
     <string name="error_no_apps_selected">No apps selected for split tunneling. Add at least one app or change the mode.</string>
