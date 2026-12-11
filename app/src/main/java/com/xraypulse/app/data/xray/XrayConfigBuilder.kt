@@ -344,21 +344,9 @@ object XrayConfigBuilder {
                 })
             }
 
-            TransportType.H2 -> {
-                stream.put("httpSettings", JSONObject().apply {
-                    put("path", profile.path.ifBlank { "/" })
-                    if (profile.hostHeader.isNotBlank()) {
-                        put("host", JSONArray(listOf(profile.hostHeader)))
-                    }
-                })
-            }
-
-            TransportType.QUIC -> {
-                stream.put("quicSettings", JSONObject().apply {
-                    put("security", "none")
-                    put("key", "")
-                })
-            }
+            // TransportType.H2 / QUIC: transports removed from the Xray core, they are
+            // rejected at import time and never reach the config builder for new profiles.
+            else -> Unit
         }
 
         return stream

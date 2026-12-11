@@ -287,7 +287,7 @@ class VpnCoreConfigTests {
     }
 
     @Test
-    fun `kcp and h2 transports build their stream settings`() {
+    fun `kcp builds stream settings and quic h2 are rejected`() {
         val kcp = ShareUriParser.parseSingle(
             "vless://11111111-2222-3333-4444-555555555555@k.example.com:443?type=kcp&security=none&headerType=srtp#K"
         )!!
@@ -297,15 +297,16 @@ class VpnCoreConfigTests {
             .getJSONObject("streamSettings").getJSONObject("kcpSettings")
         assertEquals("srtp", kcpSettings.getJSONObject("header").getString("type"))
 
+        // H2 and QUIC transports are removed from the Xray core: parser must reject them.
         val h2 = ShareUriParser.parseSingle(
             "vless://11111111-2222-3333-4444-555555555555@h.example.com:443?type=h2" +
                 "&security=tls&path=%2Fh&host=h.example.com#H"
-        )!!
-        assertEquals(TransportType.H2, h2.transport)
-        val httpSettings = JSONObject(XrayConfigBuilder.buildFullConfig(h2, AppSettings(), emptyList()))
-            .getJSONArray("outbounds").getJSONObject(0)
-            .getJSONObject("streamSettings").getJSONObject("httpSettings")
-        assertEquals("/h", httpSettings.getString("path"))
+        )
+        assertTrue(h2 == null)
+        val quic = ShareUriParser.parseSingle(
+            "vless://11111111-2222-3333-4444-555555555555@q.example.com:443?type=quic&security=tls#Q"
+        )
+        assertTrue(quic == null)
     }
 
     @Test

@@ -101,6 +101,14 @@ object ShareUriParser {
         val name = decodeFragmentName(frag) ?: "$host:$port"
 
         val transport = mapTransport(query["type"])
+        // QUIC and H2 transports were removed from the Xray core: reject such profiles
+        // with a visible warning instead of producing a config that cannot connect.
+        if (transport == TransportType.QUIC || transport == TransportType.H2) {
+            com.xraypulse.app.vpn.VpnSessionManager.appendLog(
+                "Warning: server uses transport removed from Xray (skipped)"
+            )
+            return null
+        }
         val rawMode = query["mode"].orEmpty()
         val security = mapSecurity(query["security"])
         val allowInsecure = query["allowInsecure"] == "1" || query["allowInsecure"].equals("true", true)
@@ -152,6 +160,14 @@ object ShareUriParser {
         }
 
         val transport = mapTransport(net)
+        // QUIC and H2 transports were removed from the Xray core: reject such profiles
+        // with a visible warning instead of producing a config that cannot connect.
+        if (transport == TransportType.QUIC || transport == TransportType.H2) {
+            com.xraypulse.app.vpn.VpnSessionManager.appendLog(
+                "Warning: server uses transport removed from Xray (skipped)"
+            )
+            return null
+        }
         val rawPath = json.optString("path")
         val serviceName = if (transport == TransportType.GRPC) rawPath else ""
 
@@ -188,6 +204,14 @@ object ShareUriParser {
         val name = decodeFragmentName(frag) ?: "$host:$port"
 
         val transport = mapTransport(query["type"])
+        // QUIC and H2 transports were removed from the Xray core: reject such profiles
+        // with a visible warning instead of producing a config that cannot connect.
+        if (transport == TransportType.QUIC || transport == TransportType.H2) {
+            com.xraypulse.app.vpn.VpnSessionManager.appendLog(
+                "Warning: server uses transport removed from Xray (skipped)"
+            )
+            return null
+        }
         val rawMode = query["mode"].orEmpty()
         val security = mapSecurity(query["security"] ?: "tls")
         val allowInsecure = query["allowInsecure"] == "1" || query["allowInsecure"].equals("true", true)
