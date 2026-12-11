@@ -33,6 +33,20 @@ object LocalProxyState {
         }
     }
 
+    /**
+     * Sync-time read: the published endpoint is only trusted while the tunnel
+     * is actually CONNECTED. Otherwise the state is a leftover from a killed
+     * :vpn process, so the file is removed and null is returned.
+     */
+    @Synchronized
+    fun currentForSync(context: Context, vpnConnected: Boolean): Endpoint? {
+        if (!vpnConnected) {
+            clear(context)
+            return null
+        }
+        return current(context)
+    }
+
     @Synchronized
     fun clear(context: Context) {
         runCatching { File(context.filesDir, FILE_NAME).delete() }

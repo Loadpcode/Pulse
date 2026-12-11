@@ -14,6 +14,7 @@ import com.xraypulse.app.data.local.SubscriptionEntity
 import com.xraypulse.app.data.parser.ShareUriParser
 import com.xraypulse.app.data.xray.XrayConfigBuilder
 import com.xraypulse.app.model.AppLanguage
+import com.xraypulse.app.model.VpnStatus
 import com.xraypulse.app.model.AppSettings
 import com.xraypulse.app.model.AppThemeMode
 import com.xraypulse.app.model.InstalledAppInfo
@@ -54,13 +55,29 @@ class ProfileRepository(
      * excluded from the tunnel (the Xray core needs that), so subscription
      * sync must go through our own local HTTP proxy instead of bypassing the
      * tunnel.
+     *
+     * Returns the client and whether the local proxy endpoint was actually
+     * used, so a dead endpoint (the :vpn process was killed without cleanup)
+     * can fall back to a single direct request.
      */
-    private fun newHttpClient(): OkHttpClient {
+    private fun newHttpClient(): Pair<OkHttpClient, Boolean> {
+        val endpoint = resolveProxyEndpoint()
+        return buildHttpClient(endpoint) to (endpoint != null)
+    }
+
+    private fun resolveProxyEndpoint(): LocalProxyState.Endpoint? {
+        val appCtx = appContext ?: return null
+        // If the tunnel is not actually CONNECTED, any published proxy state
+        // is stale: the file is dropped and sync goes direct.
+        val vpnConnected = VpnSessionManager.state.value.status == VpnStatus.CONNECTED
+        return LocalProxyState.currentForSync(appCtx, vpnConnected)
+    }
+
+    private fun buildHttpClient(endpoint: LocalProxyState.Endpoint?): OkHttpClient {
         val builder = OkHttpClient.Builder()
             .connectTimeout(15, TimeUnit.SECONDS)
             .readTimeout(20, TimeUnit.SECONDS)
             .followRedirects(true)
-        val endpoint = appContext?.let { LocalProxyState.current(it) }
         if (endpoint != null) {
             builder.proxy(
                 java.net.Proxy(
@@ -251,7 +268,23 @@ class ProfileRepository(
             .url(url)
             .header("User-Agent", "XRayPulse/1.0 v2rayNG")
             .build()
-        newHttpClient().newCall(request).execute().use { response ->
+        var viaProxy = false
+        val response = try {
+            val (client, usedProxy) = newHttpClient()
+            viaProxy = usedProxy
+            client.newCall(request).execute()
+        } catch (e: java.net.ConnectException) {
+            if (!viaProxy) throw e
+            // The published proxy endpoint refused the connection: the :vpn
+            // process died without cleanup. Drop the stale state and retry
+            // once directly so sync does not fail while the tunnel is gone.
+            appContext?.let { LocalProxyState.clear(it) }
+            VpnSessionManager.appendLog(
+                "Local proxy endpoint is dead; retrying subscription sync directly"
+            )
+            buildHttpClient(null).newCall(request).execute()
+        }
+        response.use { response ->
             if (!response.isSuccessful) {
                 error("HTTP ${response.code}")
             }

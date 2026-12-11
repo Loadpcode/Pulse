@@ -735,4 +735,25 @@ class ExampleRobolectricTest {
     assertEquals(null, com.xraypulse.app.vpn.LocalProxyState.current(context))
   }
 
+  @Test
+  fun `stale local proxy state is dropped when vpn is not connected`() = runBlocking {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    com.xraypulse.app.vpn.LocalProxyState.publish(context, 45678, "secret123")
+
+    // VPN not connected: stale state must be cleared and never served
+    assertEquals(
+      null,
+      com.xraypulse.app.vpn.LocalProxyState.currentForSync(context, vpnConnected = false)
+    )
+    assertEquals(null, com.xraypulse.app.vpn.LocalProxyState.current(context))
+
+    // Once connected, a freshly published endpoint is served
+    com.xraypulse.app.vpn.LocalProxyState.publish(context, 45679, "secret456")
+    val endpoint = com.xraypulse.app.vpn.LocalProxyState.currentForSync(context, vpnConnected = true)
+    assertNotNull(endpoint)
+    assertEquals(45679, endpoint!!.httpPort)
+
+    com.xraypulse.app.vpn.LocalProxyState.clear(context)
+  }
+
 }
