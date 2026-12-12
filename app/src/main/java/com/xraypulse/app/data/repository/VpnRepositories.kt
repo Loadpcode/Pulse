@@ -62,14 +62,14 @@ class ProfileRepository(
         const val MSG_EMPTY_SUBSCRIPTION = "Subscription does not contain any recognizable servers"
     }
     /**
-     * Direct client by default. While the VPN is connected the app package is
-     * excluded from the tunnel (the Xray core needs that), so subscription
-     * sync must go through our own local HTTP proxy instead of bypassing the
-     * tunnel.
+     * Direct client by default. The app package is excluded from the tunnel
+     * (the Xray core needs that), so subscription sync normally reaches the
+     * host directly, without riding the VPN. The local HTTP proxy endpoint is
+     * only resolved so the request can be retried through the tunnel when the
+     * direct attempt fails.
      *
-     * Returns the client and whether the local proxy endpoint was actually
-     * used, so a dead endpoint (the :vpn process was killed without cleanup)
-     * can fall back to a single direct request.
+     * Returns the client and whether the local proxy endpoint is available
+     * for a fallback retry through the VPN.
      */
     private fun newHttpClient(): Pair<OkHttpClient, Boolean> {
         val endpoint = resolveProxyEndpoint()
@@ -278,49 +278,47 @@ class ProfileRepository(
     }
 
     /**
-     * Real HTTP execution, VPN-first: while the tunnel is up, sync goes
-     * through our own local HTTP proxy so the request rides the VPN. If
-     * traffic does not pass through the tunnel (dead proxy endpoint, connect
-     * or read timeout, reset connection), the request is retried once
-     * directly: the app package itself bypasses the tunnel, so a direct try
-     * can still reach the host. When the direct attempt fails too, the last
+     * Real HTTP execution, direct-first: the app package bypasses the tunnel,
+     * so sync normally reaches the host directly even while the VPN is
+     * connected. If the direct attempt fails (timeout, reset, TLS failure)
+     * and the tunnel is up, the request is retried once through our local
+     * HTTP proxy so it rides the VPN. When that attempt fails too, the last
      * error propagates and the sync is reported as failed.
      */
     private suspend fun executeSubscriptionRequest(request: Request): okhttp3.Response {
         val (client, viaProxy) = newHttpClient()
         return executeWithVpnFallback(
             viaProxy = viaProxy,
-            primaryCall = { client.newCall(request).execute() },
+            proxyCall = { client.newCall(request).execute() },
             directCall = { buildHttpClient(null).newCall(request).execute() }
         )
     }
 
     /**
-     * Internal for tests: the via-VPN-then-direct transport policy for sync.
+     * Internal for tests: the direct-then-via-VPN transport policy for sync.
      */
     internal suspend fun executeWithVpnFallback(
         viaProxy: Boolean,
-        primaryCall: suspend () -> okhttp3.Response,
+        proxyCall: suspend () -> okhttp3.Response,
         directCall: suspend () -> okhttp3.Response
     ): okhttp3.Response {
-        if (!viaProxy) return primaryCall()
         return try {
-            primaryCall()
-        } catch (e: java.net.ConnectException) {
-            // The published proxy endpoint refused the connection: the :vpn
-            // process died without cleanup. Drop the stale endpoint state.
-            appContext?.let { LocalProxyState.clear(it) }
-            VpnSessionManager.appendLog(
-                "VPN traffic not passing (local proxy endpoint dead); retrying subscription sync directly"
-            )
             directCall()
         } catch (e: java.io.IOException) {
-            // Tunnel up but traffic does not pass through it (timeout, reset,
-            // TLS failure): fall back to one direct attempt before failing.
+            if (!viaProxy) throw e
+            // Direct path failed while the tunnel is up: fall back to one
+            // attempt through the local proxy so the request rides the VPN.
             VpnSessionManager.appendLog(
-                "VPN traffic not passing (" + (e.message ?: e.javaClass.simpleName) + "); retrying subscription sync directly"
+                "Direct subscription sync failed (" + (e.message ?: e.javaClass.simpleName) + "); retrying through the VPN tunnel"
             )
-            directCall()
+            try {
+                proxyCall()
+            } catch (proxyError: java.net.ConnectException) {
+                // The published proxy endpoint refused the connection: the
+                // :vpn process died without cleanup. Drop the stale state.
+                appContext?.let { LocalProxyState.clear(it) }
+                throw proxyError
+            }
         }
     }
 

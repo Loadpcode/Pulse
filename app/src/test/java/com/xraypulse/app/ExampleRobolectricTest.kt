@@ -805,7 +805,7 @@ class ExampleRobolectricTest {
   }
 
   @Test
-  fun `subscription sync falls back from vpn to direct and reports the final error`() = runBlocking {
+  fun `subscription sync falls back from direct to vpn and reports the final error`() = runBlocking {
     val context = ApplicationProvider.getApplicationContext<Context>()
     val db = androidx.room.Room.inMemoryDatabaseBuilder(
       context,
@@ -820,50 +820,52 @@ class ExampleRobolectricTest {
       )
       val request = okhttp3.Request.Builder().url("https://example.com/sub").build()
 
-      // VPN up but traffic does not pass (timeout): one direct retry happens.
-      var directTries = 0
+      // VPN up: direct first. Direct attempt fails -> one retry through the
+      // local proxy so the request rides the VPN.
+      var proxyTries = 0
       val recovered = repo.executeWithVpnFallback(
         viaProxy = true,
-        primaryCall = { throw java.net.SocketTimeoutException("tunnel stuck") },
-        directCall = {
-          directTries++
+        proxyCall = {
+          proxyTries++
           fakeSubscriptionResponse(request, 200, "")
-        }
+        },
+        directCall = { throw java.net.SocketTimeoutException("direct route dead") }
       )
       assertEquals(200, recovered.code)
-      assertEquals(1, directTries)
+      assertEquals(1, proxyTries)
 
-      // Direct attempt fails too: the last error must reach the caller so
+      // Proxy retry fails too: the direct error must reach the caller so
       // the sync is reported as failed.
       var surfaced = false
       try {
         repo.executeWithVpnFallback(
           viaProxy = true,
-          primaryCall = { throw java.net.SocketTimeoutException("tunnel stuck") },
-          directCall = { throw java.net.ConnectException("direct unreachable") }
+          proxyCall = { throw java.net.ConnectException("proxy endpoint dead") },
+          directCall = { throw java.net.SocketTimeoutException("direct unreachable") }
         )
-      } catch (e: java.net.ConnectException) {
+      } catch (e: java.net.SocketTimeoutException) {
         surfaced = true
       }
-      assertTrue("direct failure must surface as a sync error", surfaced)
+      assertTrue("direct failure must surface when the proxy retry also fails", surfaced)
 
-      // No VPN (no local proxy endpoint): a single direct attempt, no retry.
-      var primaryTries = 0
+      // No VPN (no local proxy endpoint): a single direct attempt, no proxy retry.
+      var fallbackTries = 0
       val directOnly = repo.executeWithVpnFallback(
         viaProxy = false,
-        primaryCall = {
-          primaryTries++
+        proxyCall = {
+          fallbackTries++
           fakeSubscriptionResponse(request, 200, "")
         },
-        directCall = { throw IllegalStateException("directCall must not run without proxy") }
+        directCall = {
+          fakeSubscriptionResponse(request, 200, "")
+        }
       )
-      assertEquals(1, primaryTries)
+      assertEquals(0, fallbackTries)
       assertEquals(200, directOnly.code)
     } finally {
       db.close()
     }
   }
-
   @Test
   fun `launch profile resolver never falls back to an arbitrary server`() = runBlocking {
     val context = ApplicationProvider.getApplicationContext<Context>()
