@@ -857,6 +857,11 @@ class ExampleRobolectricTest {
       com.xraypulse.app.vpn.VpnPingClient(context)
     )
     try {
+      // The DataStore delegate is a JVM-wide singleton, so a selection left by
+      // another test could leak in: start from a clean, empty selection.
+      store.setSelectedProfileId(null)
+      assertEquals(null, store.settingsFlow.first().selectedProfileId)
+
       val subId = db.subscriptionDao().insert(
         com.xraypulse.app.data.local.SubscriptionEntity(name = "Sub", url = "https://example.com/sub")
       )
@@ -884,6 +889,9 @@ class ExampleRobolectricTest {
       val resync = parsed.map { it.copy(id = 0L, address = "a2.example.com") }
       repo.applySyncedSubscriptionResult(subId, "Sub", resync)
       assertEquals(otherId, store.settingsFlow.first().selectedProfileId)
+
+      // Cleanup: do not leak the selection into other tests
+      store.setSelectedProfileId(null)
     } finally {
       db.close()
     }
