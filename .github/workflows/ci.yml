@@ -8,6 +8,7 @@ on:
 permissions:
   contents: write
   issues: write
+  actions: read
 
 concurrency:
   group: ci-main
@@ -68,7 +69,7 @@ jobs:
                 }
               ]
             }
-            EOF
+          EOF
             "$(go env GOPATH)/bin/geoip" -c /tmp/geoip-trim.json
             if [ -s /tmp/geoip-trimmed/geoip.dat ]; then
               mv /tmp/geoip-trimmed/geoip.dat app/src/main/assets/geoip.dat
@@ -240,7 +241,18 @@ jobs:
                 .slice(0, 120).join('\n');
               errs = (kerr ? kerr + '\n\n--- Gradle failures ---\n' : '') + gerr;
             } catch (e) {}
-            const failed = process.env.BUILD_FAILED === 'true' || process.env.PUBLISH_FAILED === 'true';
+            let failed = process.env.BUILD_FAILED === 'true' || process.env.PUBLISH_FAILED === 'true';
+            if (!failed) {
+              // A step can fail before the markers above are written (e.g. the
+              // geo database download): fall back to the live step conclusions.
+              try {
+                const jobsRes = await github.rest.actions.listJobsForWorkflowRun({ ...repo, run_id: context.runId, per_page: 100 });
+                const job = jobsRes.data.jobs.find(j => j.name === 'build');
+                failed = !!job && (job.steps || []).some(s => s.conclusion === 'failure');
+              } catch (e) {
+                // API unavailable: keep the env-marker-based verdict
+              }
+            }
             const repo = context.repo;
             const runUrl = process.env.RUN_URL;
             const base = 'Итог: ' + (failed ? 'СБОЙ' : 'успешно')
