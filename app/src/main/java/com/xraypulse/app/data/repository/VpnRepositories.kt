@@ -44,6 +44,16 @@ class ProfileRepository(
     private val syncMutex = Mutex()
     private val dbMutationMutex = Mutex()
 
+    /**
+     * Test seam: when set, subscription sync reads its responses from here
+     * instead of the real HTTP client, so 304 / validator handling can be
+     * unit-tested without a server.
+     */
+    internal var subscriptionFetcher: (suspend (Request) -> okhttp3.Response)? = null
+
+    private suspend fun existingProfileCount(subscriptionId: Long): Int =
+        profileDao.getAllOnce().count { it.subscriptionId == subscriptionId }
+
     companion object {
         // Hard cap so a broken/huge subscription URL cannot exhaust memory.
         const val MAX_SUBSCRIPTION_BYTES: Long = 5L * 1024 * 1024
@@ -267,20 +277,14 @@ class ProfileRepository(
         }
     }
 
-    private suspend fun syncSubscriptionInternal(
-        subscriptionId: Long,
-        url: String,
-        fallbackName: String
-    ): Result<Int> = runCatching {
-        require(url.startsWith("https://", ignoreCase = true)) {
-            "Subscription URL must start with https://"
-        }
-        val request = Request.Builder()
-            .url(url)
-            .header("User-Agent", "XRayPulse/1.0 v2rayNG")
-            .build()
+    /**
+     * Real HTTP execution with the local-proxy-then-direct fallback: while the
+     * tunnel is up, sync goes through our own HTTP proxy; a dead endpoint
+     * (the :vpn process died without cleanup) falls back to one direct try.
+     */
+    private suspend fun executeSubscriptionRequest(request: Request): okhttp3.Response {
         var viaProxy = false
-        val response = try {
+        return try {
             val (client, usedProxy) = newHttpClient()
             viaProxy = usedProxy
             client.newCall(request).execute()
@@ -295,7 +299,38 @@ class ProfileRepository(
             )
             buildHttpClient(null).newCall(request).execute()
         }
+    }
+
+    private suspend fun syncSubscriptionInternal(
+        subscriptionId: Long,
+        url: String,
+        fallbackName: String
+    ): Result<Int> = runCatching {
+        require(url.startsWith("https://", ignoreCase = true)) {
+            "Subscription URL must start with https://"
+        }
+        val subscription = subscriptionDao.getById(subscriptionId)
+        val request = Request.Builder()
+            .url(url)
+            .header("User-Agent", "XRayPulse/1.0 v2rayNG")
+            .apply {
+                // Conditional request: an unchanged subscription answers 304
+                // and the whole parse + upsert pipeline below is skipped.
+                subscription?.etag?.takeIf { it.isNotBlank() }?.let { header("If-None-Match", it) }
+                subscription?.lastModified?.takeIf { it.isNotBlank() }?.let { header("If-Modified-Since", it) }
+            }
+            .build()
+        val response = subscriptionFetcher?.invoke(request) ?: executeSubscriptionRequest(request)
         response.use { response ->
+            if (response.code == 304) {
+                // Not modified: nothing to parse or write, just refresh the
+                // last-check time so schedule-based syncing stays aligned.
+                subscriptionDao.getById(subscriptionId)?.let { existing ->
+                    subscriptionDao.update(existing.copy(lastUpdatedAt = System.currentTimeMillis()))
+                }
+                VpnSessionManager.appendLog("Subscription \"$fallbackName\" unchanged (HTTP 304)")
+                return@runCatching existingProfileCount(subscriptionId)
+            }
             if (!response.isSuccessful) {
                 error("HTTP ${response.code}")
             }
@@ -303,22 +338,45 @@ class ProfileRepository(
             require(contentLength <= MAX_SUBSCRIPTION_BYTES) {
                 "Subscription too large: " + contentLength + " bytes (limit " + MAX_SUBSCRIPTION_BYTES + " bytes)"
             }
-            val body = response.body?.byteStream()?.use { input ->
-                val reader = java.io.BufferedReader(java.io.InputStreamReader(input, Charsets.UTF_8))
-                val sb = StringBuilder()
-                val buf = CharArray(8192)
+            val bodyBytes = response.body?.byteStream()?.use { input ->
+                val out = java.io.ByteArrayOutputStream()
+                val buf = ByteArray(8192)
                 var read: Int
                 var total = 0
-                while (reader.read(buf).also { read = it } >= 0) {
+                while (input.read(buf).also { read = it } >= 0) {
                     total += read
                     if (total > MAX_SUBSCRIPTION_BYTES) {
                         error("Subscription exceeds the 5 MB limit")
                     }
-                    sb.append(buf, 0, read)
+                    out.write(buf, 0, read)
                 }
-                sb.toString()
-            }.orEmpty()
-            val profiles = ShareUriParser.parseBulk(body, subscriptionId = subscriptionId)
+                out.toByteArray()
+            } ?: ByteArray(0)
+            val bodySha256 = java.security.MessageDigest.getInstance("SHA-256")
+                .digest(bodyBytes)
+                .joinToString("") { String.format("%02x", it) }
+            if (subscription != null && subscription.bodySha256.isNotBlank() &&
+                subscription.bodySha256 == bodySha256
+            ) {
+                // Identical body to the last successful sync: skip parsing and
+                // the DB upsert, only refresh the time and store the (possibly
+                // new) validators.
+                subscriptionDao.getById(subscriptionId)?.let { existing ->
+                    subscriptionDao.update(
+                        existing.copy(
+                            lastUpdatedAt = System.currentTimeMillis(),
+                            etag = response.header("ETag").orEmpty(),
+                            lastModified = response.header("Last-Modified").orEmpty()
+                        )
+                    )
+                }
+                VpnSessionManager.appendLog("Subscription \"$fallbackName\" body unchanged; sync skipped")
+                return@runCatching existingProfileCount(subscriptionId)
+            }
+            // Parsing is CPU work on a potentially large list: keep it off IO.
+            val profiles = withContext(Dispatchers.Default) {
+                ShareUriParser.parseBulk(String(bodyBytes, Charsets.UTF_8), subscriptionId = subscriptionId)
+            }
             if (profiles.isEmpty()) {
                 // Never wipe existing profiles just because the source returned
                 // content we could not recognize.
@@ -348,6 +406,9 @@ class ProfileRepository(
                 downloadBytes = userInfo.download,
                 totalBytes = userInfo.total,
                 expireTimestampSec = userInfo.expire,
+                etag = response.header("ETag"),
+                lastModifiedHeader = response.header("Last-Modified"),
+                bodySha256 = bodySha256,
             )
         }
     }
@@ -360,7 +421,10 @@ class ProfileRepository(
         uploadBytes: Long = 0L,
         downloadBytes: Long = 0L,
         totalBytes: Long = 0L,
-        expireTimestampSec: Long = 0L
+        expireTimestampSec: Long = 0L,
+        etag: String? = null,
+        lastModifiedHeader: String? = null,
+        bodySha256: String = ""
     ): Int = dbMutationMutex.withLock {
         val existing = subscriptionDao.getById(subscriptionId) ?: return@withLock 0
         if (profiles.isEmpty()) {
@@ -409,7 +473,10 @@ class ProfileRepository(
                 uploadBytes = uploadBytes,
                 downloadBytes = downloadBytes,
                 totalBytes = totalBytes,
-                expireTimestampSec = expireTimestampSec
+                expireTimestampSec = expireTimestampSec,
+                etag = etag.orEmpty(),
+                lastModified = lastModifiedHeader.orEmpty(),
+                bodySha256 = bodySha256
             )
         )
 
