@@ -278,26 +278,49 @@ class ProfileRepository(
     }
 
     /**
-     * Real HTTP execution with the local-proxy-then-direct fallback: while the
-     * tunnel is up, sync goes through our own HTTP proxy; a dead endpoint
-     * (the :vpn process died without cleanup) falls back to one direct try.
+     * Real HTTP execution, VPN-first: while the tunnel is up, sync goes
+     * through our own local HTTP proxy so the request rides the VPN. If
+     * traffic does not pass through the tunnel (dead proxy endpoint, connect
+     * or read timeout, reset connection), the request is retried once
+     * directly: the app package itself bypasses the tunnel, so a direct try
+     * can still reach the host. When the direct attempt fails too, the last
+     * error propagates and the sync is reported as failed.
      */
     private suspend fun executeSubscriptionRequest(request: Request): okhttp3.Response {
-        var viaProxy = false
+        val (client, viaProxy) = newHttpClient()
+        return executeWithVpnFallback(
+            viaProxy = viaProxy,
+            primaryCall = { client.newCall(request).execute() },
+            directCall = { buildHttpClient(null).newCall(request).execute() }
+        )
+    }
+
+    /**
+     * Internal for tests: the via-VPN-then-direct transport policy for sync.
+     */
+    internal suspend fun executeWithVpnFallback(
+        viaProxy: Boolean,
+        primaryCall: suspend () -> okhttp3.Response,
+        directCall: suspend () -> okhttp3.Response
+    ): okhttp3.Response {
+        if (!viaProxy) return primaryCall()
         return try {
-            val (client, usedProxy) = newHttpClient()
-            viaProxy = usedProxy
-            client.newCall(request).execute()
+            primaryCall()
         } catch (e: java.net.ConnectException) {
-            if (!viaProxy) throw e
             // The published proxy endpoint refused the connection: the :vpn
-            // process died without cleanup. Drop the stale state and retry
-            // once directly so sync does not fail while the tunnel is gone.
+            // process died without cleanup. Drop the stale endpoint state.
             appContext?.let { LocalProxyState.clear(it) }
             VpnSessionManager.appendLog(
-                "Local proxy endpoint is dead; retrying subscription sync directly"
+                "VPN traffic not passing (local proxy endpoint dead); retrying subscription sync directly"
             )
-            buildHttpClient(null).newCall(request).execute()
+            directCall()
+        } catch (e: java.io.IOException) {
+            // Tunnel up but traffic does not pass through it (timeout, reset,
+            // TLS failure): fall back to one direct attempt before failing.
+            VpnSessionManager.appendLog(
+                "VPN traffic not passing (" + (e.message ?: e.javaClass.simpleName) + "); retrying subscription sync directly"
+            )
+            directCall()
         }
     }
 
@@ -411,6 +434,13 @@ class ProfileRepository(
                 bodySha256 = bodySha256,
             )
         }
+    }.onFailure { e ->
+        // Surface sync failures in the in-app log on every path (manual
+        // refresh, auto-sync and WorkManager); the manual UI path also
+        // shows a notification with this error text.
+        VpnSessionManager.appendLog(
+            "Subscription \"" + fallbackName + "\" sync failed: " + (e.message ?: e.javaClass.simpleName)
+        )
     }
 
     internal suspend fun applySyncedSubscriptionResult(

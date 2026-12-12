@@ -805,6 +805,66 @@ class ExampleRobolectricTest {
   }
 
   @Test
+  fun `subscription sync falls back from vpn to direct and reports the final error`() = runBlocking {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    val db = androidx.room.Room.inMemoryDatabaseBuilder(
+      context,
+      com.xraypulse.app.data.local.AppDatabase::class.java
+    ).allowMainThreadQueries().build()
+    try {
+      val repo = com.xraypulse.app.data.repository.ProfileRepository(
+        db.serverProfileDao(),
+        db.subscriptionDao(),
+        SettingsDataStore(context),
+        com.xraypulse.app.vpn.VpnPingClient(context)
+      )
+      val request = okhttp3.Request.Builder().url("https://example.com/sub").build()
+
+      // VPN up but traffic does not pass (timeout): one direct retry happens.
+      var directTries = 0
+      val recovered = repo.executeWithVpnFallback(
+        viaProxy = true,
+        primaryCall = { throw java.net.SocketTimeoutException("tunnel stuck") },
+        directCall = {
+          directTries++
+          fakeSubscriptionResponse(request, 200, "")
+        }
+      )
+      assertEquals(200, recovered.code)
+      assertEquals(1, directTries)
+
+      // Direct attempt fails too: the last error must reach the caller so
+      // the sync is reported as failed.
+      var surfaced = false
+      try {
+        repo.executeWithVpnFallback(
+          viaProxy = true,
+          primaryCall = { throw java.net.SocketTimeoutException("tunnel stuck") },
+          directCall = { throw java.net.ConnectException("direct unreachable") }
+        )
+      } catch (e: java.net.ConnectException) {
+        surfaced = true
+      }
+      assertTrue("direct failure must surface as a sync error", surfaced)
+
+      // No VPN (no local proxy endpoint): a single direct attempt, no retry.
+      var primaryTries = 0
+      val directOnly = repo.executeWithVpnFallback(
+        viaProxy = false,
+        primaryCall = {
+          primaryTries++
+          fakeSubscriptionResponse(request, 200, "")
+        },
+        directCall = { throw IllegalStateException("directCall must not run without proxy") }
+      )
+      assertEquals(1, primaryTries)
+      assertEquals(200, directOnly.code)
+    } finally {
+      db.close()
+    }
+  }
+
+  @Test
   fun `launch profile resolver never falls back to an arbitrary server`() = runBlocking {
     val context = ApplicationProvider.getApplicationContext<Context>()
     val db = androidx.room.Room.inMemoryDatabaseBuilder(
