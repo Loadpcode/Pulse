@@ -7,6 +7,9 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
+import android.net.ConnectivityManager
+import android.net.LinkProperties
+import android.net.Network
 import android.net.VpnService
 import android.os.Binder
 import android.os.Build
@@ -53,6 +56,10 @@ class XrayVpnService : VpnService() {
     @Volatile
     private var intentionalStop = false
     private val queryBinder = Binder()
+    private var networkCallback: ConnectivityManager.NetworkCallback? = null
+
+    @Volatile
+    private var lastUnderlyingNetwork: Network? = null
 
     private val coreBridge: XrayCoreBridge
         get() = (application as XrayPulseApp).vpnCoreBridge
@@ -61,6 +68,7 @@ class XrayVpnService : VpnService() {
         super.onCreate()
         VpnSessionManager.initVpnProcess(this)
         createNotificationChannel()
+        registerNetworkCallbacks()
     }
 
     private val pingMessenger: Messenger by lazy {
@@ -150,6 +158,7 @@ class XrayVpnService : VpnService() {
 
     override fun onDestroy() {
         intentionalStop = true
+        unregisterNetworkCallbacks()
         LocalProxyState.clear(this)
         val currentStatus = VpnSessionManager.state.value.status
         val hadActiveSession = currentStatus != VpnStatus.ERROR && (
@@ -319,6 +328,11 @@ class XrayVpnService : VpnService() {
                 }
 
                 VpnSessionManager.setConnected()
+                // Tell the system which physical network carries the tunnel so
+                // Wi-Fi <-> mobile switches do not leave stale sockets.
+                lastUnderlyingNetwork?.let { net ->
+                    runCatching { setUnderlyingNetworks(arrayOf(net)) }
+                }
                 // Publish the local proxy endpoint so the main process can route
                 // its own traffic (subscription sync) through the VPN.
                 LocalProxyState.publish(this@XrayVpnService, effectiveHttpPort, localSecret)
@@ -692,6 +706,7 @@ class XrayVpnService : VpnService() {
     }
 
     private fun tearDownTunAndEngines() {
+        lastUnderlyingNetwork = null
         LocalProxyState.clear(this)
         statsJob?.cancel()
         statsJob = null
@@ -701,6 +716,54 @@ class XrayVpnService : VpnService() {
         coreBridge.stopCore()
         runCatching { vpnInterface?.close() }
         vpnInterface = null
+    }
+
+    /**
+     * Tracks the default network so the tunnel follows Wi-Fi <-> mobile
+     * switches: without setUnderlyingNetworks the system may keep routing the
+     * tunnel over the old network until its sockets time out, which shows up
+     * as a frozen connection right after a network change.
+     */
+    private fun registerNetworkCallbacks() {
+        if (networkCallback != null) return
+        val cm = getSystemService(ConnectivityManager::class.java) ?: return
+        val callback = object : ConnectivityManager.NetworkCallback() {
+            override fun onAvailable(network: Network) {
+                updateUnderlyingNetworks(network)
+            }
+
+            override fun onLinkPropertiesChanged(network: Network, properties: LinkProperties) {
+                updateUnderlyingNetworks(network)
+            }
+        }
+        // registerDefaultNetworkCallback is available since API 24 (minSdk).
+        runCatching {
+            cm.registerDefaultNetworkCallback(callback)
+            networkCallback = callback
+        }.onFailure {
+            VpnSessionManager.appendLog("Network callback registration failed: " + it.message)
+        }
+    }
+
+    private fun unregisterNetworkCallbacks() {
+        val callback = networkCallback ?: return
+        networkCallback = null
+        lastUnderlyingNetwork = null
+        getSystemService(ConnectivityManager::class.java)?.let { cm ->
+            runCatching { cm.unregisterNetworkCallback(callback) }
+        }
+    }
+
+    private fun updateUnderlyingNetworks(network: Network) {
+        if (VpnSessionManager.state.value.status != VpnStatus.CONNECTED) return
+        if (network == lastUnderlyingNetwork) return
+        lastUnderlyingNetwork = network
+        runCatching {
+            setUnderlyingNetworks(arrayOf(network))
+            VpnSessionManager.appendLog("Default network changed: underlying networks updated")
+        }.onFailure {
+            VpnSessionManager.appendLog("setUnderlyingNetworks failed: " + it.message)
+        }
     }
 
     private fun startForegroundWithType(notification: Notification) {
