@@ -54,6 +54,23 @@ object VpnSessionManager {
     private val _state = MutableStateFlow(VpnSessionState())
     val state: StateFlow<VpnSessionState> = _state.asStateFlow()
 
+    /** Per-second tunnel traffic, kept apart from the status-only session state. */
+    data class TrafficStats(
+        val rxBytesPerSec: Long = 0L,
+        val txBytesPerSec: Long = 0L,
+        val totalRxBytes: Long = 0L,
+        val totalTxBytes: Long = 0L
+    )
+
+    private val _traffic = MutableStateFlow(TrafficStats())
+
+    /**
+     * Per-second traffic counters. Subscribers that only care about status
+     * (screens, the tile) keep collecting [state], which no longer changes
+     * every second while traffic flows.
+     */
+    val traffic: StateFlow<TrafficStats> = _traffic.asStateFlow()
+
     private val watchdogScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
     @Volatile
@@ -120,6 +137,14 @@ object VpnSessionManager {
                             val txBps = intent.getLongExtra(EXTRA_TX_BPS, 0L)
                             val totalRx = intent.getLongExtra(EXTRA_TOTAL_RX, 0L)
                             val totalTx = intent.getLongExtra(EXTRA_TOTAL_TX, 0L)
+                            // Traffic goes to its own flow: the status state is
+                            // not touched by per-second counter updates.
+                            _traffic.value = TrafficStats(
+                                rxBytesPerSec = rxBps,
+                                txBytesPerSec = txBps,
+                                totalRxBytes = totalRx,
+                                totalTxBytes = totalTx
+                            )
                             val xrayVersion = intent.getStringExtra(EXTRA_XRAY_VERSION)
                             val logsSnapshot = intent.getStringArrayListExtra(EXTRA_LOGS_SNAPSHOT)
 
@@ -141,10 +166,6 @@ object VpnSessionManager {
                                     startedAtMillis = startedAt,
                                     errorMessage = errorMsg,
                                     errorNonce = if (errorNonce > 0L) errorNonce else current.errorNonce,
-                                    rxBytesPerSec = rxBps,
-                                    txBytesPerSec = txBps,
-                                    totalRxBytes = totalRx,
-                                    totalTxBytes = totalTx,
                                     xrayVersion = xrayVersion ?: current.xrayVersion,
                                     logs = resolvedLogs
                                 )
@@ -221,10 +242,11 @@ object VpnSessionManager {
                 putExtra(EXTRA_STARTED_AT, current.startedAtMillis)
                 putExtra(EXTRA_ERROR_MESSAGE, current.errorMessage)
                 putExtra(EXTRA_ERROR_NONCE, current.errorNonce)
-                putExtra(EXTRA_RX_BPS, current.rxBytesPerSec)
-                putExtra(EXTRA_TX_BPS, current.txBytesPerSec)
-                putExtra(EXTRA_TOTAL_RX, current.totalRxBytes)
-                putExtra(EXTRA_TOTAL_TX, current.totalTxBytes)
+                val traffic = _traffic.value
+                putExtra(EXTRA_RX_BPS, traffic.rxBytesPerSec)
+                putExtra(EXTRA_TX_BPS, traffic.txBytesPerSec)
+                putExtra(EXTRA_TOTAL_RX, traffic.totalRxBytes)
+                putExtra(EXTRA_TOTAL_TX, traffic.totalTxBytes)
                 putExtra(EXTRA_XRAY_VERSION, current.xrayVersion)
                 if (includeLogs && current.logs.isNotEmpty()) {
                     putStringArrayListExtra(EXTRA_LOGS_SNAPSHOT, ArrayList(current.logs))
@@ -278,6 +300,7 @@ object VpnSessionManager {
                 lastGeneratedConfig = maskConfigJson(configJson)
             )
         }
+        _traffic.value = TrafficStats()
         appendLog("Connecting to $profileName (${protocol.displayName} $endpoint)...")
         broadcastCurrentState(notifyTile = true)
     }
@@ -330,6 +353,7 @@ object VpnSessionManager {
                 errorMessage = null
             )
         }
+        _traffic.value = TrafficStats()
         appendLog("Tunnel disconnected.")
         broadcastCurrentState(notifyTile = true)
     }
@@ -367,14 +391,15 @@ object VpnSessionManager {
     }
 
     fun updateTraffic(rxPerSec: Long, txPerSec: Long, totalRx: Long, totalTx: Long) {
-        _state.update {
-            it.copy(
-                rxBytesPerSec = rxPerSec.coerceAtLeast(0L),
-                txBytesPerSec = txPerSec.coerceAtLeast(0L),
-                totalRxBytes = totalRx.coerceAtLeast(0L),
-                totalTxBytes = totalTx.coerceAtLeast(0L)
-            )
-        }
+        // Status-only subscribers must not be woken by the per-second ticks:
+        // counters live in their own StateFlow and the cross-process broadcast
+        // extras are filled from it (see broadcastCurrentState).
+        _traffic.value = TrafficStats(
+            rxBytesPerSec = rxPerSec.coerceAtLeast(0L),
+            txBytesPerSec = txPerSec.coerceAtLeast(0L),
+            totalRxBytes = totalRx.coerceAtLeast(0L),
+            totalTxBytes = totalTx.coerceAtLeast(0L)
+        )
         broadcastCurrentState()
     }
 

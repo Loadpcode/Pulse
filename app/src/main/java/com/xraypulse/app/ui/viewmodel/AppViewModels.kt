@@ -61,27 +61,20 @@ class ConnectViewModel(private val container: AppContainer) : ViewModel() {
     private val pingJobs = java.util.concurrent.ConcurrentHashMap<Long, Job>()
     private var batchPingJob: Job? = null
 
-    // Ignore 1s traffic/log churn in ConnectUiState so only connection status, errors, or metadata recompose ConnectScreen
+    // Ignore log churn in ConnectUiState so only connection status, errors, or
+    // metadata recompose ConnectScreen; per-second traffic moved to its own
+    // VpnSessionManager.traffic flow and no longer touches the session state.
     private val structuralSessionFlow = VpnSessionManager.state
-        .map { state ->
-            state.copy(
-                rxBytesPerSec = 0L,
-                txBytesPerSec = 0L,
-                totalRxBytes = 0L,
-                totalTxBytes = 0L,
-                logs = emptyList(),
-                lastGeneratedConfig = ""
-            )
-        }
+        .map { state -> state.copy(logs = emptyList(), lastGeneratedConfig = "") }
         .distinctUntilChanged()
 
-    val sessionTrafficBytesFlow: StateFlow<Long> = VpnSessionManager.state
+    val sessionTrafficBytesFlow: StateFlow<Long> = VpnSessionManager.traffic
         .map { it.totalRxBytes + it.totalTxBytes }
         .distinctUntilChanged()
         .stateIn(
             scope = viewModelScope,
             started = SharingStarted.WhileSubscribed(5000),
-            initialValue = VpnSessionManager.state.value.let { it.totalRxBytes + it.totalTxBytes }
+            initialValue = VpnSessionManager.traffic.value.let { it.totalRxBytes + it.totalTxBytes }
         )
 
     private data class CombineRight(
