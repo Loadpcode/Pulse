@@ -842,4 +842,51 @@ class ExampleRobolectricTest {
     )
   }
 
+  @Test
+  fun `syncing a subscription never auto-selects its servers`() = runBlocking {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    val db = androidx.room.Room.inMemoryDatabaseBuilder(
+      context,
+      com.xraypulse.app.data.local.AppDatabase::class.java
+    ).allowMainThreadQueries().build()
+    val store = SettingsDataStore(context)
+    val repo = com.xraypulse.app.data.repository.ProfileRepository(
+      db.serverProfileDao(),
+      db.subscriptionDao(),
+      store,
+      com.xraypulse.app.vpn.VpnPingClient(context)
+    )
+    try {
+      val subId = db.subscriptionDao().insert(
+        com.xraypulse.app.data.local.SubscriptionEntity(name = "Sub", url = "https://example.com/sub")
+      )
+      val parsed = com.xraypulse.app.data.parser.ShareUriParser
+        .parseBulk("vless://11111111-1111-1111-1111-111111111111@a.example.com:443?security=tls#Alpha")
+        .map { it.copy(subscriptionId = subId) }
+
+      // The user has not selected anything: sync must leave the selection empty
+      val count = repo.applySyncedSubscriptionResult(subId, "Sub", parsed)
+      assertEquals(1, count)
+      assertEquals(null, store.settingsFlow.first().selectedProfileId)
+
+      // The user selects a server from another source: sync of the subscription
+      // must not override that choice
+      val otherId = db.serverProfileDao().insert(
+        com.xraypulse.app.data.local.ServerProfileEntity(
+          name = "Local",
+          protocol = com.xraypulse.app.model.VpnProtocol.VLESS,
+          address = "local.example.com",
+          port = 443,
+          credential = "22222222-2222-2222-2222-222222222222"
+        )
+      )
+      store.setSelectedProfileId(otherId)
+      val resync = parsed.map { it.copy(id = 0L, address = "a2.example.com") }
+      repo.applySyncedSubscriptionResult(subId, "Sub", resync)
+      assertEquals(otherId, store.settingsFlow.first().selectedProfileId)
+    } finally {
+      db.close()
+    }
+  }
+
 }

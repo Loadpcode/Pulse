@@ -143,7 +143,7 @@ class ProfileRepository(
                     runCatching { java.net.URI(cleanUrl).host ?: "Subscription" }.getOrDefault("Subscription")
                 }
                 val subId = subscriptionDao.insert(SubscriptionEntity(name = displayName, url = cleanUrl))
-                syncSubscriptionInternal(subId, cleanUrl, displayName, selectIfAdded = true).getOrThrow()
+                syncSubscriptionInternal(subId, cleanUrl, displayName).getOrThrow()
             }
         }
     }
@@ -169,7 +169,7 @@ class ProfileRepository(
 
     suspend fun syncSubscription(subscription: SubscriptionEntity): Result<Int> = withContext(Dispatchers.IO) {
         syncMutex.withLock {
-            syncSubscriptionInternal(subscription.id, subscription.url, subscription.name, selectIfAdded = false)
+            syncSubscriptionInternal(subscription.id, subscription.url, subscription.name)
         }
     }
 
@@ -263,8 +263,7 @@ class ProfileRepository(
     private suspend fun syncSubscriptionInternal(
         subscriptionId: Long,
         url: String,
-        fallbackName: String,
-        selectIfAdded: Boolean = false
+        fallbackName: String
     ): Result<Int> = runCatching {
         require(url.startsWith("https://", ignoreCase = true)) {
             "Subscription URL must start with https://"
@@ -355,8 +354,7 @@ class ProfileRepository(
         uploadBytes: Long = 0L,
         downloadBytes: Long = 0L,
         totalBytes: Long = 0L,
-        expireTimestampSec: Long = 0L,
-        selectIfAdded: Boolean = false
+        expireTimestampSec: Long = 0L
     ): Int = dbMutationMutex.withLock {
         val existing = subscriptionDao.getById(subscriptionId) ?: return@withLock 0
         if (profiles.isEmpty()) {
@@ -423,12 +421,10 @@ class ProfileRepository(
             } else {
                 settingsDataStore.setSelectedProfileId(profileDao.getAllOnce().firstOrNull()?.id)
             }
-        } else if (insertedIds.isNotEmpty()) {
-            val hasValidCurrentSelection = selectedId != null && profileDao.getById(selectedId) != null
-            if (!hasValidCurrentSelection || selectIfAdded) {
-                settingsDataStore.setSelectedProfileId(insertedIds.first())
-            }
         }
+        // Adding or resyncing a subscription never auto-selects its servers:
+        // the user's current choice is kept, or the selection stays empty
+        // when the user has not picked a server.
         val lastConnected = settingsDataStore.getOnce().lastConnectedProfileId
         if (lastConnected != null && profileDao.getById(lastConnected) == null) {
             settingsDataStore.setLastConnectedProfileId(null)
