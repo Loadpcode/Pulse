@@ -6,7 +6,12 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.ServiceConnection
+import android.os.Bundle
+import android.os.Handler
 import android.os.IBinder
+import android.os.Looper
+import android.os.Message
+import android.os.Messenger
 import androidx.core.content.ContextCompat
 import com.xraypulse.app.data.local.ServerProfileEntity
 import com.xraypulse.app.model.VpnProtocol
@@ -122,57 +127,7 @@ object VpnSessionManager {
                         }
 
                         ACTION_VPN_STATE_CHANGED -> {
-                            val statusName = intent.getStringExtra(EXTRA_STATUS) ?: return
-                            val status = runCatching { VpnStatus.valueOf(statusName) }.getOrNull() ?: return
-                            val profileId = intent.getLongExtra(EXTRA_PROFILE_ID, -1L).takeIf { it > 0L }
-                            val profileName = intent.getStringExtra(EXTRA_PROFILE_NAME)
-                            val protocol = intent.getStringExtra(EXTRA_PROTOCOL)?.let { name ->
-                                runCatching { VpnProtocol.valueOf(name) }.getOrNull()
-                            }
-                            val endpoint = intent.getStringExtra(EXTRA_ENDPOINT)
-                            val startedAt = intent.getLongExtra(EXTRA_STARTED_AT, 0L)
-                            val errorMsg = intent.getStringExtra(EXTRA_ERROR_MESSAGE)
-                            val errorNonce = intent.getLongExtra(EXTRA_ERROR_NONCE, currentErrorNonceFallback(status))
-                            val rxBps = intent.getLongExtra(EXTRA_RX_BPS, 0L)
-                            val txBps = intent.getLongExtra(EXTRA_TX_BPS, 0L)
-                            val totalRx = intent.getLongExtra(EXTRA_TOTAL_RX, 0L)
-                            val totalTx = intent.getLongExtra(EXTRA_TOTAL_TX, 0L)
-                            // Traffic goes to its own flow: the status state is
-                            // not touched by per-second counter updates.
-                            _traffic.value = TrafficStats(
-                                rxBytesPerSec = rxBps,
-                                txBytesPerSec = txBps,
-                                totalRxBytes = totalRx,
-                                totalTxBytes = totalTx
-                            )
-                            val xrayVersion = intent.getStringExtra(EXTRA_XRAY_VERSION)
-                            val logsSnapshot = intent.getStringArrayListExtra(EXTRA_LOGS_SNAPSHOT)
-
-                            val prev = _state.value
-                            _state.update { current ->
-                                val resolvedLogs = if (!logsSnapshot.isNullOrEmpty() &&
-                                    (current.logs.isEmpty() || logsSnapshot.size > current.logs.size)
-                                ) {
-                                    logsSnapshot.takeLast(MAX_LOG_LINES)
-                                } else {
-                                    current.logs
-                                }
-                                current.copy(
-                                    status = status,
-                                    activeProfileId = profileId ?: current.activeProfileId,
-                                    activeProfileName = profileName ?: current.activeProfileName,
-                                    activeProtocol = protocol ?: current.activeProtocol,
-                                    activeEndpoint = endpoint ?: current.activeEndpoint,
-                                    startedAtMillis = startedAt,
-                                    errorMessage = errorMsg,
-                                    errorNonce = if (errorNonce > 0L) errorNonce else current.errorNonce,
-                                    xrayVersion = xrayVersion ?: current.xrayVersion,
-                                    logs = resolvedLogs
-                                )
-                            }
-                            if (prev.status != status || (profileId != null && prev.activeProfileId != profileId)) {
-                                XrayQuickSettingsTileService.requestTileUpdate(appCtx)
-                            }
+                            applyStateBundle(intent.extras)
                         }
                     }
                 }
@@ -189,6 +144,105 @@ object VpnSessionManager {
             )
             mainReceiverRegistered = true
         }
+    }
+
+    // ------------------------------------------------------------------
+    // Direct state channel (Messenger instead of broadcast)
+    //
+    // While the UI is visible it binds to the :vpn service (see
+    // connectStateChannel) and per-second state updates travel over a
+    // Messenger, skipping the system_server round trip and per-tick
+    // broadcast scheduling. Broadcasts remain the fallback whenever no
+    // subscriber is connected (background, tile-only, failed send).
+    // ------------------------------------------------------------------
+
+    private val stateSubscribers = ArrayList<Messenger>()
+
+    @Volatile
+    private var stateChannelConnection: ServiceConnection? = null
+
+    @Volatile
+    private var serviceStateMessenger: Messenger? = null
+
+    @Volatile
+    private var clientStateMessenger: Messenger? = null
+
+    /** :vpn process: register a state-channel subscriber (the UI's Messenger). */
+    fun registerStateSubscriber(messenger: Messenger) {
+        synchronized(stateSubscribers) {
+            if (!stateSubscribers.contains(messenger)) stateSubscribers.add(messenger)
+        }
+    }
+
+    fun unregisterStateSubscriber(messenger: Messenger) {
+        synchronized(stateSubscribers) { stateSubscribers.remove(messenger) }
+    }
+
+    /** :vpn process: drop all subscribers (service is going away). */
+    fun clearStateSubscribers() {
+        synchronized(stateSubscribers) { stateSubscribers.clear() }
+    }
+
+    /** Main process: bind to the VPN service and receive state over a Messenger. */
+    fun connectStateChannel(context: Context) {
+        if (stateChannelConnection != null) return
+        val appCtx = context.applicationContext
+        val client = Messenger(
+            object : Handler(Looper.getMainLooper()) {
+                override fun handleMessage(msg: Message) {
+                    if (msg.what == XrayVpnService.MSG_STATE_RESULT) {
+                        applyStateBundle(msg.data)
+                    }
+                }
+            }
+        )
+        clientStateMessenger = client
+        val conn = object : ServiceConnection {
+            override fun onServiceConnected(name: ComponentName?, service: IBinder?) {
+                val messenger = service?.let { Messenger(it) } ?: return
+                serviceStateMessenger = messenger
+                runCatching {
+                    val subscribe = Message.obtain(null, XrayVpnService.MSG_STATE_SUBSCRIBE)
+                    subscribe.replyTo = client
+                    messenger.send(subscribe)
+                }
+            }
+
+            override fun onServiceDisconnected(name: ComponentName?) = Unit
+        }
+        stateChannelConnection = conn
+        // No AUTO_CREATE: the channel only attaches to an already running
+        // service; otherwise broadcasts keep working as before.
+        val bound = runCatching {
+            appCtx.bindService(
+                Intent(appCtx, XrayVpnService::class.java).apply { action = XrayVpnService.ACTION_STATE_CHANNEL },
+                conn,
+                0
+            )
+        }.getOrDefault(false)
+        if (!bound) {
+            stateChannelConnection = null
+            serviceStateMessenger = null
+            clientStateMessenger = null
+        }
+    }
+
+    /** Main process: unsubscribe and unbind the state channel. */
+    fun disconnectStateChannel(context: Context) {
+        val conn = stateChannelConnection ?: return
+        stateChannelConnection = null
+        runCatching {
+            val messenger = serviceStateMessenger
+            val client = clientStateMessenger
+            if (messenger != null && client != null) {
+                val unsubscribe = Message.obtain(null, XrayVpnService.MSG_STATE_UNSUBSCRIBE)
+                unsubscribe.replyTo = client
+                messenger.send(unsubscribe)
+            }
+        }
+        serviceStateMessenger = null
+        clientStateMessenger = null
+        runCatching { context.applicationContext.unbindService(conn) }
     }
 
     @Volatile
@@ -228,37 +282,125 @@ object VpnSessionManager {
         }
     }
 
+    /**
+     * Applies an incoming cross-process state snapshot (from a broadcast or
+     * the Messenger channel) to the local flows.
+     */
+    private fun applyStateBundle(bundle: Bundle?) {
+        if (bundle == null) return
+        val statusName = bundle.getString(EXTRA_STATUS) ?: return
+        val status = runCatching { VpnStatus.valueOf(statusName) }.getOrNull() ?: return
+        val profileId = bundle.getLong(EXTRA_PROFILE_ID, -1L).takeIf { it > 0L }
+        val profileName = bundle.getString(EXTRA_PROFILE_NAME)
+        val protocol = bundle.getString(EXTRA_PROTOCOL)?.let { name ->
+            runCatching { VpnProtocol.valueOf(name) }.getOrNull()
+        }
+        val endpoint = bundle.getString(EXTRA_ENDPOINT)
+        val startedAt = bundle.getLong(EXTRA_STARTED_AT, 0L)
+        val errorMsg = bundle.getString(EXTRA_ERROR_MESSAGE)
+        val errorNonce = bundle.getLong(EXTRA_ERROR_NONCE, currentErrorNonceFallback(status))
+        val rxBps = bundle.getLong(EXTRA_RX_BPS, 0L)
+        val txBps = bundle.getLong(EXTRA_TX_BPS, 0L)
+        val totalRx = bundle.getLong(EXTRA_TOTAL_RX, 0L)
+        val totalTx = bundle.getLong(EXTRA_TOTAL_TX, 0L)
+        val xrayVersion = bundle.getString(EXTRA_XRAY_VERSION)
+        val logsSnapshot = bundle.getStringArrayList(EXTRA_LOGS_SNAPSHOT)
+
+        val prev = _state.value
+        _state.update { current ->
+            val resolvedLogs = if (!logsSnapshot.isNullOrEmpty() &&
+                (current.logs.isEmpty() || logsSnapshot.size > current.logs.size)
+            ) {
+                logsSnapshot.takeLast(MAX_LOG_LINES)
+            } else {
+                current.logs
+            }
+            current.copy(
+                status = status,
+                activeProfileId = profileId ?: current.activeProfileId,
+                activeProfileName = profileName ?: current.activeProfileName,
+                activeProtocol = protocol ?: current.activeProtocol,
+                activeEndpoint = endpoint ?: current.activeEndpoint,
+                startedAtMillis = startedAt,
+                errorMessage = errorMsg,
+                errorNonce = if (errorNonce > 0L) errorNonce else current.errorNonce,
+                xrayVersion = xrayVersion ?: current.xrayVersion,
+                logs = resolvedLogs
+            )
+        }
+        _traffic.value = TrafficStats(
+            rxBytesPerSec = rxBps,
+            txBytesPerSec = txBps,
+            totalRxBytes = totalRx,
+            totalTxBytes = totalTx
+        )
+        if (prev.status != status || (profileId != null && prev.activeProfileId != profileId)) {
+            val appCtx = mainAppContext ?: return
+            XrayQuickSettingsTileService.requestTileUpdate(appCtx)
+        }
+    }
+
     fun broadcastCurrentState(notifyTile: Boolean = false, includeLogs: Boolean = false) {
+        val current = _state.value
+        val data = buildStateData(current, includeLogs)
+        // Prefer direct Messenger subscribers (main process UI): no
+        // system_server round trip, no per-tick broadcast scheduling.
+        val subscribers = synchronized(stateSubscribers) { stateSubscribers.toList() }
+        if (subscribers.isNotEmpty()) {
+            var allDelivered = true
+            for (subscriber in subscribers) {
+                val message = Message.obtain(null, XrayVpnService.MSG_STATE_RESULT)
+                message.data = data
+                val sent = runCatching { subscriber.send(message) }.isSuccess
+                if (!sent) {
+                    // Dead binder: drop the subscriber so later updates fall
+                    // back to the broadcast path.
+                    unregisterStateSubscriber(subscriber)
+                }
+                allDelivered = allDelivered && sent
+            }
+            if (allDelivered) {
+                if (notifyTile) notifyTileUpdate()
+                return
+            }
+        }
         val ctx = vpnAppContext ?: mainAppContext
         if (ctx != null && vpnAppContext != null) {
-            val current = _state.value
             val intent = Intent(ACTION_VPN_STATE_CHANGED).apply {
                 setPackage(ctx.packageName)
-                putExtra(EXTRA_STATUS, current.status.name)
-                putExtra(EXTRA_PROFILE_ID, current.activeProfileId ?: -1L)
-                putExtra(EXTRA_PROFILE_NAME, current.activeProfileName)
-                putExtra(EXTRA_PROTOCOL, current.activeProtocol?.name)
-                putExtra(EXTRA_ENDPOINT, current.activeEndpoint)
-                putExtra(EXTRA_STARTED_AT, current.startedAtMillis)
-                putExtra(EXTRA_ERROR_MESSAGE, current.errorMessage)
-                putExtra(EXTRA_ERROR_NONCE, current.errorNonce)
-                val traffic = _traffic.value
-                putExtra(EXTRA_RX_BPS, traffic.rxBytesPerSec)
-                putExtra(EXTRA_TX_BPS, traffic.txBytesPerSec)
-                putExtra(EXTRA_TOTAL_RX, traffic.totalRxBytes)
-                putExtra(EXTRA_TOTAL_TX, traffic.totalTxBytes)
-                putExtra(EXTRA_XRAY_VERSION, current.xrayVersion)
-                if (includeLogs && current.logs.isNotEmpty()) {
-                    putStringArrayListExtra(EXTRA_LOGS_SNAPSHOT, ArrayList(current.logs))
-                }
+                putExtras(data)
             }
             runCatching { ctx.sendBroadcast(intent) }
         }
-        if (notifyTile) {
-            val tileCtx = mainAppContext ?: vpnAppContext
-            if (tileCtx != null) {
-                XrayQuickSettingsTileService.requestTileUpdate(tileCtx)
+        if (notifyTile) notifyTileUpdate()
+    }
+
+    private fun buildStateData(current: VpnSessionState, includeLogs: Boolean): Bundle {
+        val traffic = _traffic.value
+        return Bundle().apply {
+            putString(EXTRA_STATUS, current.status.name)
+            putLong(EXTRA_PROFILE_ID, current.activeProfileId ?: -1L)
+            putString(EXTRA_PROFILE_NAME, current.activeProfileName)
+            putString(EXTRA_PROTOCOL, current.activeProtocol?.name)
+            putString(EXTRA_ENDPOINT, current.activeEndpoint)
+            putLong(EXTRA_STARTED_AT, current.startedAtMillis)
+            putString(EXTRA_ERROR_MESSAGE, current.errorMessage)
+            putLong(EXTRA_ERROR_NONCE, current.errorNonce)
+            putLong(EXTRA_RX_BPS, traffic.rxBytesPerSec)
+            putLong(EXTRA_TX_BPS, traffic.txBytesPerSec)
+            putLong(EXTRA_TOTAL_RX, traffic.totalRxBytes)
+            putLong(EXTRA_TOTAL_TX, traffic.totalTxBytes)
+            putString(EXTRA_XRAY_VERSION, current.xrayVersion)
+            if (includeLogs && current.logs.isNotEmpty()) {
+                putStringArrayList(EXTRA_LOGS_SNAPSHOT, ArrayList(current.logs))
             }
+        }
+    }
+
+    private fun notifyTileUpdate() {
+        val tileCtx = mainAppContext ?: vpnAppContext
+        if (tileCtx != null) {
+            XrayQuickSettingsTileService.requestTileUpdate(tileCtx)
         }
     }
 

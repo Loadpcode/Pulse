@@ -121,9 +121,40 @@ class XrayVpnService : VpnService() {
         )
     }
 
+    /**
+     * Endpoint of the main-process state channel: the UI subscribes with its
+     * reply Messenger and then receives every state update directly, without
+     * a broadcast through system_server (see VpnSessionManager.connectStateChannel).
+     */
+    private val stateMessenger: Messenger by lazy {
+        Messenger(
+            object : Handler(Looper.getMainLooper()) {
+                override fun handleMessage(msg: Message) {
+                    when (msg.what) {
+                        MSG_STATE_SUBSCRIBE -> {
+                            val reply = msg.replyTo
+                            if (reply != null) {
+                                VpnSessionManager.registerStateSubscriber(reply)
+                                // Push the current state right away so a freshly
+                                // bound UI does not wait for the next tick.
+                                VpnSessionManager.broadcastCurrentState(includeLogs = true)
+                            }
+                        }
+                        MSG_STATE_UNSUBSCRIBE -> {
+                            msg.replyTo?.let { VpnSessionManager.unregisterStateSubscriber(it) }
+                        }
+                    }
+                }
+            }
+        )
+    }
+
     override fun onBind(intent: Intent?): IBinder? {
         if (intent?.action == ACTION_PING_SERVICE) {
             return pingMessenger.binder
+        }
+        if (intent?.action == ACTION_STATE_CHANNEL) {
+            return stateMessenger.binder
         }
         if (intent?.action == ACTION_QUERY_STATE) {
             VpnSessionManager.broadcastCurrentState(includeLogs = true)
@@ -177,6 +208,7 @@ class XrayVpnService : VpnService() {
     }
 
     override fun onDestroy() {
+        VpnSessionManager.clearStateSubscribers()
         intentionalStop = true
         unregisterScreenStateReceiver()
         unregisterNetworkCallbacks()
@@ -913,6 +945,10 @@ class XrayVpnService : VpnService() {
         const val ACTION_START = "com.xraypulse.app.vpn.START"
         const val ACTION_STOP = "com.xraypulse.app.vpn.STOP"
         const val ACTION_QUERY_STATE = "com.xraypulse.app.vpn.QUERY_STATE"
+        const val ACTION_STATE_CHANNEL = "com.xraypulse.app.vpn.STATE_CHANNEL"
+        const val MSG_STATE_SUBSCRIBE = 1003
+        const val MSG_STATE_UNSUBSCRIBE = 1004
+        const val MSG_STATE_RESULT = 1005
         const val ACTION_PING_SERVICE = "com.xraypulse.app.vpn.PING_SERVICE"
         const val MSG_PING_REQUEST = 1001
         const val MSG_PING_RESULT = 1002

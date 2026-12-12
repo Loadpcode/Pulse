@@ -253,6 +253,9 @@ class MainActivity : ComponentActivity() {
     override fun onStart() {
         super.onStart()
         VpnSessionManager.syncFromRunningService(this)
+        // While the UI is visible, state updates arrive over a direct
+        // Messenger channel instead of per-second broadcasts.
+        VpnSessionManager.connectStateChannel(this)
         suppressNextBackgroundSync = false
         if (wentToBackground) {
             wentToBackground = false
@@ -262,6 +265,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onStop() {
         super.onStop()
+        VpnSessionManager.disconnectStateChannel(this)
         if (!isChangingConfigurations) {
             if (suppressNextBackgroundSync) {
                 suppressNextBackgroundSync = false
