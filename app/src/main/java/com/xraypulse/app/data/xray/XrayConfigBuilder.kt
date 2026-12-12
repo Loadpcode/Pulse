@@ -489,6 +489,7 @@ object XrayConfigBuilder {
         bypassLan: Boolean = true
     ): JSONObject {
         val rules = JSONArray()
+        var hasIpRule = false
 
         // App-internal traffic must always follow the proxy: the local HTTP
         // inbound is used for subscription sync, and a direct rule that matches
@@ -507,13 +508,17 @@ object XrayConfigBuilder {
                 put("type", "field")
                 when (rule.type) {
                     RuleType.DOMAIN -> put("domain", JSONArray(listOf(rule.pattern.trim())))
-                    RuleType.IP_CIDR -> put("ip", JSONArray(listOf(rule.pattern.trim())))
+                    RuleType.IP_CIDR -> {
+                        put("ip", JSONArray(listOf(rule.pattern.trim())))
+                        hasIpRule = true
+                    }
                 }
                 put("outboundTag", rule.action.outboundTag)
             })
         }
 
         if (bypassLan) {
+            hasIpRule = true
             rules.put(JSONObject().apply {
                 put("type", "field")
                 put("ip", JSONArray(PRIVATE_CIDRS))
@@ -524,6 +529,7 @@ object XrayConfigBuilder {
         when (preset) {
             RoutingPreset.GLOBAL, RoutingPreset.BYPASS_LAN, RoutingPreset.CUSTOM -> Unit
             RoutingPreset.BYPASS_RU -> {
+                hasIpRule = true
                 rules.put(JSONObject().apply {
                     put("type", "field")
                     put("ip", JSONArray(listOf("geoip:ru")))
@@ -538,7 +544,11 @@ object XrayConfigBuilder {
         }
 
         return JSONObject().apply {
-            put("domainStrategy", "IPIfNonMatch")
+            // IPIfNonMatch makes the core resolve every domain that no rule
+            // matched, which delays the first connection. When nothing can
+            // match by IP there is nothing to resolve: AsIs answers from the
+            // domain rules alone.
+            put("domainStrategy", if (hasIpRule) "IPIfNonMatch" else "AsIs")
             put("rules", rules)
         }
     }

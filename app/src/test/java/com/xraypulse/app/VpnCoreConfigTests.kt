@@ -645,4 +645,63 @@ class VpnCoreConfigTests {
         }
         assertTrue("expected an inlined private CIDR direct rule", found)
     }
+
+    @Test
+    fun `domainStrategy is AsIs when no rule can match by ip`() {
+        val profile = ShareUriParser.parseSingle(
+            "vless://11111111-2222-3333-4444-555555555555@ds.example.com:443?security=tls#DS"
+        )!!
+        val routing = JSONObject(
+            XrayConfigBuilder.buildFullConfig(
+                profile = profile,
+                settings = AppSettings(routingPreset = RoutingPreset.GLOBAL, bypassLan = false),
+                customRules = listOf(
+                    RoutingRuleEntity(type = RuleType.DOMAIN, pattern = "domain:corp.local", action = RuleAction.DIRECT)
+                )
+            )
+        ).getJSONObject("routing")
+        assertEquals("AsIs", routing.getString("domainStrategy"))
+    }
+
+    @Test
+    fun `domainStrategy stays IPIfNonMatch when ip rules exist`() {
+        val profile = ShareUriParser.parseSingle(
+            "vless://11111111-2222-3333-4444-555555555555@ds2.example.com:443?security=tls#DS2"
+        )!!
+        // geoip:ru in the BYPASS_RU preset is an IP rule
+        assertEquals(
+            "IPIfNonMatch",
+            JSONObject(
+                XrayConfigBuilder.buildFullConfig(
+                    profile = profile,
+                    settings = AppSettings(routingPreset = RoutingPreset.BYPASS_RU, bypassLan = false),
+                    customRules = emptyList()
+                )
+            ).getJSONObject("routing").getString("domainStrategy")
+        )
+        // a custom IP/CIDR rule also forces IPIfNonMatch
+        assertEquals(
+            "IPIfNonMatch",
+            JSONObject(
+                XrayConfigBuilder.buildFullConfig(
+                    profile = profile,
+                    settings = AppSettings(routingPreset = RoutingPreset.GLOBAL, bypassLan = false),
+                    customRules = listOf(
+                        RoutingRuleEntity(type = RuleType.IP_CIDR, pattern = "10.0.0.0/8", action = RuleAction.DIRECT)
+                    )
+                )
+            ).getJSONObject("routing").getString("domainStrategy")
+        )
+        // bypassLan inlines private CIDRs, which are IP rules too
+        assertEquals(
+            "IPIfNonMatch",
+            JSONObject(
+                XrayConfigBuilder.buildFullConfig(
+                    profile = profile,
+                    settings = AppSettings(routingPreset = RoutingPreset.GLOBAL, bypassLan = true),
+                    customRules = emptyList()
+                )
+            ).getJSONObject("routing").getString("domainStrategy")
+        )
+    }
 }
