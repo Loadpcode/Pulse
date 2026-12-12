@@ -63,7 +63,13 @@ data class SubscriptionEntity(
     val uploadBytes: Long = 0L,
     val downloadBytes: Long = 0L,
     val totalBytes: Long = 0L,
-    val expireTimestampSec: Long = 0L
+    val expireTimestampSec: Long = 0L,
+    // Conditional-request validators and the digest of the last successful
+    // body: an unchanged subscription answers 304 / matches the hash and the
+    // whole parse + upsert pipeline is skipped.
+    val etag: String = "",
+    val lastModified: String = "",
+    val bodySha256: String = ""
 )
 
 @Entity(tableName = "routing_rules")
