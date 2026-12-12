@@ -341,7 +341,6 @@ class ProfileRepository(
                 downloadBytes = userInfo.download,
                 totalBytes = userInfo.total,
                 expireTimestampSec = userInfo.expire,
-                selectIfAdded = selectIfAdded
             )
         }
     }
