@@ -30,7 +30,7 @@ jobs:
         with:
           gradle-version: '9.3.1'
 
-      - name: Download geoip/geosite databases (pinned version + checksum)
+      - name: Download, verify and trim geoip/geosite databases
         env:
           GEO_VERSION: "202612062204"
         run: |
@@ -41,6 +41,49 @@ jobs:
             curl -fL --retry 3 --retry-delay 5 -o "/tmp/$name.dat.sha256sum" "$BASE/$name.dat.sha256sum"
             (cd app/src/main/assets && sha256sum -c "/tmp/$name.dat.sha256sum")
           done
+
+          # Trim geoip.dat to the lists the app actually routes on (ru + private;
+          # LAN/private is additionally inlined in code, see XrayConfigBuilder).
+          # The full database ships every country and costs APK size plus core
+          # startup decode time. Fail-open: keep the full database if the tool
+          # or the trim step fails, so the build never breaks over this.
+          if command -v go >/dev/null 2>&1 && go install github.com/v2fly/geoip@latest; then
+            cat > /tmp/geoip-trim.json <<'EOF'
+            {
+              "input": [
+                {
+                  "type": "v2rayGeoIPDat",
+                  "action": "add",
+                  "args": {
+                    "uri": "app/src/main/assets/geoip.dat",
+                    "wantedList": ["ru", "private"]
+                  }
+                }
+              ],
+              "output": [
+                {
+                  "type": "v2rayGeoIPDat",
+                  "action": "output",
+                  "args": { "outputDir": "/tmp/geoip-trimmed", "outputName": "geoip.dat" }
+                }
+              ]
+            }
+            EOF
+            "$(go env GOPATH)/bin/geoip" -c /tmp/geoip-trim.json
+            if [ -s /tmp/geoip-trimmed/geoip.dat ]; then
+              mv /tmp/geoip-trimmed/geoip.dat app/src/main/assets/geoip.dat
+              echo "geoip.dat trimmed to ru+private"
+            else
+              echo "geoip trimming produced no output; keeping the full database"
+            fi
+          else
+            echo "go toolchain unavailable; keeping the full geoip database"
+          fi
+
+          # Runtime checksum manifest: GeoAssetManager reads this tiny asset
+          # instead of hashing the multi-MB databases on every VPN start.
+          (cd app/src/main/assets && sha256sum geoip.dat geosite.dat) > app/src/main/assets/geo.sha256
+          cat app/src/main/assets/geo.sha256
           ls -la app/src/main/assets
 
       - name: Restore debug keystore

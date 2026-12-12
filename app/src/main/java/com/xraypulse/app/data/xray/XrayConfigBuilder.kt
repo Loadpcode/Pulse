@@ -22,6 +22,19 @@ object XrayConfigBuilder {
     const val ERROR_INSECURE_TLS = "error_insecure_tls_unsupported"
 
     /**
+     * LAN / link-local / reserved ranges, inlined instead of the geoip:private
+     * tag: the core then never needs the private list from geoip.dat (which the
+     * CI pipeline no longer bundles), and the most common bypass rule works
+     * without a database decode. Mirrors the v2fly "private" geoip list.
+     */
+    val PRIVATE_CIDRS = listOf(
+        "0.0.0.0/8", "10.0.0.0/8", "100.64.0.0/10", "127.0.0.0/8",
+        "169.254.0.0/16", "172.16.0.0/12", "192.168.0.0/16", "198.18.0.0/15",
+        "224.0.0.0/4", "240.0.0.0/4",
+        "fc00::/7", "fe80::/10"
+    )
+
+    /**
      * True when the profile carries at least one usable certificate pin.
      * A pin replaces normal certificate validation in Xray, so a pinned
      * self-signed server (common Hysteria2 setup: insecure=1&pinSHA256=…)
@@ -503,7 +516,7 @@ object XrayConfigBuilder {
         if (bypassLan) {
             rules.put(JSONObject().apply {
                 put("type", "field")
-                put("ip", JSONArray(listOf("geoip:private")))
+                put("ip", JSONArray(PRIVATE_CIDRS))
                 put("outboundTag", "direct")
             })
         }

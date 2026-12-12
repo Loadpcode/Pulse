@@ -620,4 +620,29 @@ class VpnCoreConfigTests {
             XrayConfigBuilder.validateLaunchProfile(noPin)
         )
     }
+
+    @Test
+    fun `lan bypass uses inlined private cidrs instead of geoip private`() {
+        val profile = ShareUriParser.parseSingle(
+            "vless://11111111-2222-3333-4444-555555555555@lan.example.com:443?security=tls#Lan"
+        )!!
+        val config = XrayConfigBuilder.buildFullConfig(
+            profile = profile,
+            settings = AppSettings(routingPreset = RoutingPreset.GLOBAL, bypassLan = true),
+            customRules = emptyList()
+        )
+        assertFalse("geoip:private must not be emitted", config.contains("geoip:private"))
+        val rules = JSONObject(config).getJSONObject("routing").getJSONArray("rules")
+        var found = false
+        for (i in 0 until rules.length()) {
+            val rule = rules.getJSONObject(i)
+            val ip = rule.optJSONArray("ip") ?: continue
+            val values = (0 until ip.length()).map { ip.getString(it) }
+            if (values.contains("127.0.0.0/8") && values.contains("192.168.0.0/16") && values.contains("fc00::/7")) {
+                found = true
+                assertEquals("direct", rule.getString("outboundTag"))
+            }
+        }
+        assertTrue("expected an inlined private CIDR direct rule", found)
+    }
 }
