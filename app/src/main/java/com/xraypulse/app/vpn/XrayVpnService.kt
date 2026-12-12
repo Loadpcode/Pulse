@@ -4,8 +4,10 @@ import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.ServiceInfo
 import android.net.ConnectivityManager
 import android.net.LinkProperties
@@ -20,6 +22,7 @@ import android.os.Looper
 import android.os.Message
 import android.os.Messenger
 import android.os.ParcelFileDescriptor
+import android.os.PowerManager
 import androidx.core.app.NotificationCompat
 import com.xraypulse.app.MainActivity
 import com.xraypulse.app.R
@@ -61,6 +64,18 @@ class XrayVpnService : VpnService() {
     @Volatile
     private var lastUnderlyingNetwork: Network? = null
 
+    // Battery: while the screen is off nothing can display the per-second
+    // traffic counters or the Xray log, so stats are sampled but not published
+    // and the log file is not polled (see startStatsPolling / startXrayLogTailing).
+    @Volatile
+    private var screenInteractive = true
+    private var screenStateReceiver: BroadcastReceiver? = null
+
+    // [rxPerSec, txPerSec, totalRx, totalTx] of the last sampled tick; pushed
+    // to the UI immediately when the screen turns back on.
+    @Volatile
+    private var lastPublishedTraffic: LongArray? = null
+
     private val coreBridge: XrayCoreBridge
         get() = (application as XrayPulseApp).vpnCoreBridge
 
@@ -69,6 +84,10 @@ class XrayVpnService : VpnService() {
         VpnSessionManager.initVpnProcess(this)
         createNotificationChannel()
         registerNetworkCallbacks()
+        screenInteractive = runCatching {
+            getSystemService(PowerManager::class.java)?.isInteractive
+        }.getOrDefault(true)
+        registerScreenStateReceiver()
     }
 
     private val pingMessenger: Messenger by lazy {
@@ -158,6 +177,7 @@ class XrayVpnService : VpnService() {
 
     override fun onDestroy() {
         intentionalStop = true
+        unregisterScreenStateReceiver()
         unregisterNetworkCallbacks()
         LocalProxyState.clear(this)
         val currentStatus = VpnSessionManager.state.value.status
@@ -553,6 +573,10 @@ class XrayVpnService : VpnService() {
             var totalAppendedChars = 0L
             while (isActive) {
                 delay(1000L)
+                // Tailing only matters while something can display the log:
+                // skip the file read while the screen is off. On screen-on the
+                // accumulated chunk is read (volume is capped per tick).
+                if (!screenInteractive) continue
                 val appended = runCatching {
                     if (!logFile.exists()) return@runCatching ""
                     val length = logFile.length()
@@ -646,6 +670,12 @@ class XrayVpnService : VpnService() {
                     val totalsChanged = currRx != lastRx || currTx != lastTx
                     lastRx = currRx
                     lastTx = currTx
+                    lastPublishedTraffic = longArrayOf(rxPerSec, txPerSec, currRx, currTx)
+                    if (!screenInteractive) {
+                        // Screen off: keep the counters local, do not wake the
+                        // main process with a broadcast every second.
+                        continue
+                    }
                     if (!wasInitialized || totalsChanged || lastEmittedSpeedNonZero) {
                         VpnSessionManager.updateTraffic(
                             rxPerSec = rxPerSec,
@@ -707,6 +737,7 @@ class XrayVpnService : VpnService() {
 
     private fun tearDownTunAndEngines() {
         lastUnderlyingNetwork = null
+        lastPublishedTraffic = null
         LocalProxyState.clear(this)
         statsJob?.cancel()
         statsJob = null
@@ -716,6 +747,47 @@ class XrayVpnService : VpnService() {
         coreBridge.stopCore()
         runCatching { vpnInterface?.close() }
         vpnInterface = null
+    }
+
+    private fun pushLatestTraffic() {
+        lastPublishedTraffic?.let { t ->
+            if (t.size == 4) VpnSessionManager.updateTraffic(t[0], t[1], t[2], t[3])
+        }
+    }
+
+    private fun registerScreenStateReceiver() {
+        if (screenStateReceiver != null) return
+        val receiver = object : BroadcastReceiver() {
+            override fun onReceive(ctx: Context?, intent: Intent?) {
+                when (intent?.action) {
+                    Intent.ACTION_SCREEN_OFF -> screenInteractive = false
+                    Intent.ACTION_SCREEN_ON -> {
+                        screenInteractive = true
+                        pushLatestTraffic()
+                    }
+                }
+            }
+        }
+        runCatching {
+            ContextCompat.registerReceiver(
+                this,
+                receiver,
+                IntentFilter().apply {
+                    addAction(Intent.ACTION_SCREEN_OFF)
+                    addAction(Intent.ACTION_SCREEN_ON)
+                },
+                ContextCompat.RECEIVER_NOT_EXPORTED
+            )
+            screenStateReceiver = receiver
+        }.onFailure {
+            VpnSessionManager.appendLog("Screen state receiver registration failed: " + it.message)
+        }
+    }
+
+    private fun unregisterScreenStateReceiver() {
+        val receiver = screenStateReceiver ?: return
+        screenStateReceiver = null
+        runCatching { unregisterReceiver(receiver) }
     }
 
     /**
