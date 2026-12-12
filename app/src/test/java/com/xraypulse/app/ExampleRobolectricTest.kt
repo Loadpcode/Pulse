@@ -897,4 +897,20 @@ class ExampleRobolectricTest {
     }
   }
 
+  @Test
+  fun `disconnecting state never sticks - watchdog forces disconnected`() = runBlocking {
+    val previousTimeout = VpnSessionManager.disconnectWatchdogTimeoutMs
+    VpnSessionManager.disconnectWatchdogTimeoutMs = 100L
+    try {
+      VpnSessionManager.setDisconnecting()
+      assertEquals(VpnStatus.DISCONNECTING, VpnSessionManager.state.value.status)
+
+      kotlinx.coroutines.delay(600)
+      assertEquals(VpnStatus.DISCONNECTED, VpnSessionManager.state.value.status)
+    } finally {
+      VpnSessionManager.disconnectWatchdogTimeoutMs = previousTimeout
+      VpnSessionManager.setDisconnected()
+    }
+  }
+
 }

@@ -12,16 +12,23 @@ import com.xraypulse.app.data.local.ServerProfileEntity
 import com.xraypulse.app.model.VpnProtocol
 import com.xraypulse.app.model.VpnSessionState
 import com.xraypulse.app.model.VpnStatus
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
 object VpnSessionManager {
     private const val MAX_LOG_LINES = 300
+    private const val DISCONNECT_WATCHDOG_MS = 12_000L
     private const val ACTION_VPN_STATE_CHANGED = "com.xraypulse.app.vpn.ACTION_VPN_STATE_CHANGED"
     private const val ACTION_VPN_LOG = "com.xraypulse.app.vpn.ACTION_VPN_LOG"
     private const val EXTRA_STATUS = "status"
@@ -46,6 +53,18 @@ object VpnSessionManager {
 
     private val _state = MutableStateFlow(VpnSessionState())
     val state: StateFlow<VpnSessionState> = _state.asStateFlow()
+
+    private val watchdogScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+
+    @Volatile
+    private var disconnectWatchdog: Job? = null
+
+    /**
+     * Grace period after which a stuck "Disconnecting…" state is forced to
+     * DISCONNECTED. Kept as a var so tests can shorten it.
+     */
+    @Volatile
+    internal var disconnectWatchdogTimeoutMs: Long = DISCONNECT_WATCHDOG_MS
 
     @Volatile
     private var vpnAppContext: Context? = null
@@ -243,6 +262,7 @@ object VpnSessionManager {
         endpoint: String,
         configJson: String
     ) {
+        disconnectWatchdog?.cancel()
         _state.update {
             it.copy(
                 status = VpnStatus.CONNECTING,
@@ -263,6 +283,7 @@ object VpnSessionManager {
     }
 
     fun setConnected() {
+        disconnectWatchdog?.cancel()
         _state.update {
             it.copy(
                 status = VpnStatus.CONNECTED,
@@ -275,9 +296,28 @@ object VpnSessionManager {
     }
 
     fun setDisconnecting() {
+        disconnectWatchdog?.cancel()
         _state.update { it.copy(status = VpnStatus.DISCONNECTING) }
         appendLog("Stopping VPN tunnel...")
         broadcastCurrentState(notifyTile = true)
+        startDisconnectWatchdog()
+    }
+
+    /**
+     * A disconnect must never leave the UI in "Disconnecting…" forever: if
+     * the :vpn process died without cleanup, or its teardown is stuck in a
+     * blocking native call, nothing would ever report DISCONNECTED. After
+     * the grace period, force the state so the user is never stuck.
+     */
+    private fun startDisconnectWatchdog() {
+        disconnectWatchdog?.cancel()
+        disconnectWatchdog = watchdogScope.launch {
+            delay(disconnectWatchdogTimeoutMs)
+            if (_state.value.status == VpnStatus.DISCONNECTING) {
+                appendLog("Disconnect timed out; forcing disconnected state")
+                setDisconnected()
+            }
+        }
     }
 
     fun setDisconnected() {
@@ -295,6 +335,7 @@ object VpnSessionManager {
     }
 
     fun setError(message: String) {
+        disconnectWatchdog?.cancel()
         _state.update { current ->
             val nextNonce = maxOf(current.errorNonce + 1L, System.currentTimeMillis())
             current.copy(

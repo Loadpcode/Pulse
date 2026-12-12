@@ -651,16 +651,34 @@ class XrayVpnService : VpnService() {
         intentionalStop = true
         VpnSessionManager.setDisconnecting()
         serviceScope.launch {
-            tunnelMutex.withLock {
-                if (myGeneration != tunnelGeneration.get()) return@withLock
-                tearDownTunAndEngines()
-                previousHevJobJoin()
-                // The payload holds proxy credentials; do not keep it on disk while
-                // the VPN is not running.
-                runCatching { File(filesDir, "vpn_launch_payload.json").delete() }
+            val stopped = withTimeoutOrNull(STOP_TEARDOWN_TIMEOUT_MS) {
+                tunnelMutex.withLock {
+                    if (myGeneration != tunnelGeneration.get()) return@withLock
+                    tearDownTunAndEngines()
+                    previousHevJobJoin()
+                    // The payload holds proxy credentials; do not keep it on disk while
+                    // the VPN is not running.
+                    runCatching { File(filesDir, "vpn_launch_payload.json").delete() }
+                    VpnSessionManager.setDisconnected()
+                    stopForeground(STOP_FOREGROUND_REMOVE)
+                    stopSelf()
+                }
+                true
+            }
+            if (stopped != true && myGeneration == tunnelGeneration.get()) {
+                // Teardown did not finish in time: the mutex is held by a stuck
+                // connect, or a native stop call never returned. Close the TUN
+                // so no traffic bypasses, force the final state and stop the
+                // service instead of hanging in "Disconnecting…" forever.
+                VpnSessionManager.appendLog("Disconnect teardown timed out; forcing stop")
+                runCatching { vpnInterface?.close() }
+                vpnInterface = null
                 VpnSessionManager.setDisconnected()
                 stopForeground(STOP_FOREGROUND_REMOVE)
                 stopSelf()
+                // Best effort only: may block, but the service is already stopped.
+                runCatching { TProxyService.TProxyStopService() }
+                coreBridge.stopCore()
             }
         }
     }
@@ -747,6 +765,7 @@ class XrayVpnService : VpnService() {
         const val EXTRA_PROFILE_ID = "extra_profile_id"
         private const val CHANNEL_ID = "xray_pulse_vpn_channel"
         private const val NOTIFICATION_ID = 4201
+        private const val STOP_TEARDOWN_TIMEOUT_MS = 5_000L
         private const val MAX_TAIL_CHUNK_BYTES = 128L * 1024L
         private const val MAX_TAIL_LINES_PER_TICK = 40
         private const val MAX_TAIL_TOTAL_BYTES = 2L * 1024L * 1024L
