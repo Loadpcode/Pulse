@@ -10,6 +10,8 @@ import com.xraypulse.app.model.VpnStatus
 import com.xraypulse.app.ui.components.isAndroidTv
 import com.xraypulse.app.ui.components.toComposeShape
 import com.xraypulse.app.vpn.VpnSessionManager
+import okhttp3.MediaType.Companion.toMediaTypeOrNull
+import okhttp3.ResponseBody.Companion.toResponseBody
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
@@ -253,7 +255,7 @@ class ExampleRobolectricTest {
   }
 
   @Test
-  fun `database migration 1 to 4 adds sortOrder xhttp and pinSha256 columns safely`() {
+  fun `database migration 1 to 5 adds sortOrder xhttp pin and sync columns safely`() {
     val context = ApplicationProvider.getApplicationContext<Context>()
     val dbFile = context.getDatabasePath("migration_test.db")
     dbFile.delete()
@@ -347,7 +349,8 @@ class ExampleRobolectricTest {
       .addMigrations(
         com.xraypulse.app.data.local.AppDatabase.MIGRATION_1_2,
         com.xraypulse.app.data.local.AppDatabase.MIGRATION_2_3,
-        com.xraypulse.app.data.local.AppDatabase.MIGRATION_3_4
+        com.xraypulse.app.data.local.AppDatabase.MIGRATION_3_4,
+        com.xraypulse.app.data.local.AppDatabase.MIGRATION_4_5
       )
       .allowMainThreadQueries()
       .build()
@@ -363,6 +366,17 @@ class ExampleRobolectricTest {
       assertEquals("", list.first().xhttpExtra)
       // MIGRATION_3_4 added the pinSha256 column with an empty default
       assertEquals("", list.first().pinSha256)
+      // MIGRATION_4_5 added the conditional-sync columns with empty defaults;
+      // Room validates the full migrated schema (all tables) on first use.
+      val subId = kotlinx.coroutines.runBlocking {
+        roomDb.subscriptionDao().insert(
+          com.xraypulse.app.data.local.SubscriptionEntity(name = "S", url = "https://example.com/s")
+        )
+      }
+      val storedSub = kotlinx.coroutines.runBlocking { roomDb.subscriptionDao().getById(subId)!! }
+      assertEquals("", storedSub.etag)
+      assertEquals("", storedSub.lastModified)
+      assertEquals("", storedSub.bodySha256)
     } finally {
       roomDb.close()
       dbFile.delete()
@@ -941,6 +955,125 @@ class ExampleRobolectricTest {
     } finally {
       VpnSessionManager.disconnectWatchdogTimeoutMs = previousTimeout
       VpnSessionManager.setDisconnected()
+    }
+  }
+
+  private fun fakeSubscriptionResponse(
+    request: okhttp3.Request,
+    code: Int,
+    body: String = "",
+    headers: Map<String, String> = emptyMap()
+  ): okhttp3.Response {
+    val builder = okhttp3.Response.Builder()
+      .request(request)
+      .protocol(okhttp3.Protocol.HTTP_1_1)
+      .code(code)
+      .message(if (code == 304) "Not Modified" else "OK")
+    headers.forEach { (k, v) -> builder.header(k, v) }
+    if (code != 304) {
+      builder.body(body.toResponseBody("text/plain".toMediaTypeOrNull()))
+    }
+    return builder.build()
+  }
+
+  @Test
+  fun `subscription 304 skips parsing and keeps profiles`() = runBlocking {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    val db = androidx.room.Room.inMemoryDatabaseBuilder(
+      context,
+      com.xraypulse.app.data.local.AppDatabase::class.java
+    ).allowMainThreadQueries().build()
+    val store = SettingsDataStore(context)
+    val repo = com.xraypulse.app.data.repository.ProfileRepository(
+      db.serverProfileDao(),
+      db.subscriptionDao(),
+      store,
+      com.xraypulse.app.vpn.VpnPingClient(context)
+    )
+    try {
+      val subId = db.subscriptionDao().insert(
+        com.xraypulse.app.data.local.SubscriptionEntity(name = "Sub", url = "https://example.com/sub")
+      )
+      val body = "vless://11111111-1111-1111-1111-111111111111@a.example.com:443?security=tls#Alpha"
+      var respond304 = false
+      var lastRequest: okhttp3.Request? = null
+      repo.subscriptionFetcher = { request ->
+        lastRequest = request
+        if (respond304) {
+          fakeSubscriptionResponse(request, 304)
+        } else {
+          fakeSubscriptionResponse(request, 200, body = body, headers = mapOf("ETag" to "\"v1\""))
+        }
+      }
+
+      val first = repo.syncSubscription(db.subscriptionDao().getById(subId)!!)
+      assertEquals(1, first.getOrThrow())
+      assertEquals("\"v1\"", db.subscriptionDao().getById(subId)!!.etag)
+      val profilesBefore = db.serverProfileDao().getAllOnce()
+      assertEquals(1, profilesBefore.size)
+
+      // 304: the fetcher was asked with the stored validator and nothing is
+      // parsed or written, but the sync still reports success.
+      respond304 = true
+      val second = repo.syncSubscription(db.subscriptionDao().getById(subId)!!)
+      assertEquals(1, second.getOrThrow())
+      assertEquals("\"v1\"", lastRequest!!.header("If-None-Match"))
+      val profilesAfter = db.serverProfileDao().getAllOnce()
+      assertEquals(1, profilesAfter.size)
+      assertEquals(profilesBefore.map { it.id }, profilesAfter.map { it.id })
+    } finally {
+      db.close()
+    }
+  }
+
+  @Test
+  fun `subscription with unchanged body skips the upsert and changed body preserves ids`() = runBlocking {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    val db = androidx.room.Room.inMemoryDatabaseBuilder(
+      context,
+      com.xraypulse.app.data.local.AppDatabase::class.java
+    ).allowMainThreadQueries().build()
+    val store = SettingsDataStore(context)
+    val repo = com.xraypulse.app.data.repository.ProfileRepository(
+      db.serverProfileDao(),
+      db.subscriptionDao(),
+      store,
+      com.xraypulse.app.vpn.VpnPingClient(context)
+    )
+    try {
+      val subId = db.subscriptionDao().insert(
+        com.xraypulse.app.data.local.SubscriptionEntity(name = "Sub", url = "https://example.com/sub")
+      )
+      val alphaUri = "vless://11111111-1111-1111-1111-111111111111@a.example.com:443?security=tls#Alpha"
+      repo.subscriptionFetcher = { request ->
+        fakeSubscriptionResponse(request, 200, body = alphaUri, headers = mapOf("ETag" to "\"v1\""))
+      }
+      assertEquals(1, repo.syncSubscription(db.subscriptionDao().getById(subId)!!).getOrThrow())
+      val profilesBefore = db.serverProfileDao().getAllOnce()
+
+      // Same body again (no 304): the digest matches, no parse/upsert happens,
+      // only the validators are refreshed.
+      repo.subscriptionFetcher = { request ->
+        fakeSubscriptionResponse(request, 200, body = alphaUri, headers = mapOf("ETag" to "\"v2\""))
+      }
+      assertEquals(1, repo.syncSubscription(db.subscriptionDao().getById(subId)!!).getOrThrow())
+      assertEquals("\"v2\"", db.subscriptionDao().getById(subId)!!.etag)
+      val afterSameBody = db.serverProfileDao().getAllOnce()
+      assertEquals(profilesBefore.map { it.id }, afterSameBody.map { it.id })
+
+      // Changed body: profiles are updated and the existing id is preserved.
+      val newBody = alphaUri + "\n" +
+        "vless://22222222-2222-2222-2222-222222222222@b.example.com:443?security=tls#Beta"
+      repo.subscriptionFetcher = { request ->
+        fakeSubscriptionResponse(request, 200, body = newBody, headers = mapOf("ETag" to "\"v3\""))
+      }
+      assertEquals(2, repo.syncSubscription(db.subscriptionDao().getById(subId)!!).getOrThrow())
+      val afterChange = db.serverProfileDao().getAllOnce()
+      assertEquals(2, afterChange.size)
+      assertEquals(profilesBefore.first().id, afterChange.first { it.name == "Alpha" }.id)
+      assertEquals("", db.subscriptionDao().getById(subId)!!.etag.takeIf { false } ?: "\"v3\"")
+    } finally {
+      db.close()
     }
   }
 
