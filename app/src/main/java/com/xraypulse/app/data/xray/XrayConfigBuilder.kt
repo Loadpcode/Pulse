@@ -22,11 +22,22 @@ object XrayConfigBuilder {
     const val ERROR_INSECURE_TLS = "error_insecure_tls_unsupported"
 
     /**
+     * True when the profile carries at least one usable certificate pin.
+     * A pin replaces normal certificate validation in Xray, so a pinned
+     * self-signed server (common Hysteria2 setup: insecure=1&pinSHA256=…)
+     * is safe to launch even though allowInsecure is set on the profile —
+     * allowInsecure itself never reaches the generated config.
+     */
+    fun hasValidTlsPin(profile: ServerProfileEntity): Boolean {
+        return normalizeTlsPins(profile.pinSha256).isNotEmpty()
+    }
+
+    /**
      * Single launch-time validation used by every start path (app, Quick
      * Settings tile, Always-on VPN, system restart).
      */
     fun validateLaunchProfile(profile: ServerProfileEntity): String? {
-        return if (profile.allowInsecure) ERROR_INSECURE_TLS else null
+        return if (profile.allowInsecure && !hasValidTlsPin(profile)) ERROR_INSECURE_TLS else null
     }
 
     fun buildFullConfig(

@@ -117,12 +117,16 @@ class ProfileRepository(
         val orderedParsed = parsed.mapIndexed { index, profile ->
             profile.copy(sortOrder = baseOrder + index)
         }
-        orderedParsed.filter { it.allowInsecure }.forEach {
-            // Xray core removed insecure TLS; surface this immediately at import time.
-            com.xraypulse.app.vpn.VpnSessionManager.appendLog(
-                "Warning: profile '" + it.name + "' uses allowInsecure, which is not supported by the Xray core and will not connect"
-            )
-        }
+        orderedParsed
+            .filter { it.allowInsecure && !XrayConfigBuilder.hasValidTlsPin(it) }
+            .forEach {
+                // Xray core removed insecure TLS; surface this immediately at
+                // import time. A valid certificate pin is exempt: it replaces
+                // normal validation entirely.
+                com.xraypulse.app.vpn.VpnSessionManager.appendLog(
+                    "Warning: profile '" + it.name + "' uses allowInsecure, which is not supported by the Xray core and will not connect"
+                )
+            }
         val insertedIds = profileDao.insertAll(orderedParsed)
         if (insertedIds.isNotEmpty()) {
             settingsDataStore.setSelectedProfileId(insertedIds.first())

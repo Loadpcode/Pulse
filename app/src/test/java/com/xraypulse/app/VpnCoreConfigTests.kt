@@ -588,4 +588,36 @@ class VpnCoreConfigTests {
         assertEquals("colon-separated uppercase hex must normalize to lowercase hex", hexPin, fromColon)
         assertEquals("base64 digest must convert to hex", hexPin, fromBase64)
     }
+
+    @Test
+    fun `hysteria2 insecure with pin passes validation and pins the config`() {
+        val hexPin = "e8e2d387fdbffeb38e9c9065cf30a97ee23c0e3d32ee6f78ffae40966befccc9"
+        val uri = "hy2://letmein@example.com:443?insecure=1&pinSHA256=" + hexPin + "#Hy"
+        val parsed = ShareUriParser.parseSingle(uri)
+        assertNotNull(parsed)
+        parsed!!
+        assertTrue(parsed.allowInsecure)
+
+        // A valid pin replaces certificate validation: the profile must launch
+        assertEquals(null, XrayConfigBuilder.validateLaunchProfile(parsed))
+
+        val json = JSONObject(
+            XrayConfigBuilder.buildFullConfig(
+                profile = parsed,
+                settings = AppSettings(),
+                customRules = emptyList()
+            )
+        )
+        val tls = json.getJSONArray("outbounds").getJSONObject(0)
+            .getJSONObject("streamSettings").getJSONObject("tlsSettings")
+        assertEquals(hexPin, tls.getString("pinnedPeerCertSha256"))
+        assertFalse("allowInsecure must never reach the config", json.toString().contains("allowInsecure"))
+
+        // The same profile without a pin is still rejected
+        val noPin = parsed.copy(pinSha256 = "")
+        assertEquals(
+            XrayConfigBuilder.ERROR_INSECURE_TLS,
+            XrayConfigBuilder.validateLaunchProfile(noPin)
+        )
+    }
 }
