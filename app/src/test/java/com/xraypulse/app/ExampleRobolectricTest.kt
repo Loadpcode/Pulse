@@ -834,8 +834,8 @@ class ExampleRobolectricTest {
       assertEquals(200, recovered.code)
       assertEquals(1, proxyTries)
 
-      // Proxy retry fails too: the direct error must reach the caller so
-      // the sync is reported as failed.
+      // Proxy retry fails too: the last (proxy) error must reach the caller
+      // so the sync is reported as failed.
       var surfaced = false
       try {
         repo.executeWithVpnFallback(
@@ -843,10 +843,10 @@ class ExampleRobolectricTest {
           proxyCall = { throw java.net.ConnectException("proxy endpoint dead") },
           directCall = { throw java.net.SocketTimeoutException("direct unreachable") }
         )
-      } catch (e: java.net.SocketTimeoutException) {
+      } catch (e: java.net.ConnectException) {
         surfaced = true
       }
-      assertTrue("direct failure must surface when the proxy retry also fails", surfaced)
+      assertTrue("proxy retry failure must surface when the direct attempt also fails", surfaced)
 
       // No VPN (no local proxy endpoint): a single direct attempt, no proxy retry.
       var fallbackTries = 0
