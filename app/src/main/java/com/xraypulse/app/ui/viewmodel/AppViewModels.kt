@@ -21,6 +21,7 @@ import android.os.SystemClock
 import com.xraypulse.app.vpn.VpnSessionManager
 import com.xraypulse.app.vpn.XrayVpnService
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -52,6 +53,13 @@ class ConnectViewModel(private val container: AppContainer) : ViewModel() {
     private val testingProfileIds = MutableStateFlow<Set<Long>>(emptySet())
     private val syncing = MutableStateFlow(false)
     private val syncingSubIds = MutableStateFlow<Set<Long>>(emptySet())
+
+    // Ping cache: a successful measurement is reused for a few minutes, so
+    // coming back to the screen (or re-opening the app) does not re-ping
+    // every server immediately. profileId -> (latencyMs, sampledAtElapsed).
+    private val pingCache = java.util.concurrent.ConcurrentHashMap<Long, Pair<Long, Long>>()
+    private val pingJobs = java.util.concurrent.ConcurrentHashMap<Long, Job>()
+    private var batchPingJob: Job? = null
 
     // Ignore 1s traffic/log churn in ConnectUiState so only connection status, errors, or metadata recompose ConnectScreen
     private val structuralSessionFlow = VpnSessionManager.state
@@ -167,6 +175,25 @@ class ConnectViewModel(private val container: AppContainer) : ViewModel() {
 
     companion object {
         private const val FOREGROUND_SYNC_MIN_GAP_MS = 3_000L
+        private const val PING_CACHE_TTL_MS = 3 * 60_000L
+    }
+
+    private fun isPingFresh(profileId: Long): Boolean {
+        val cached = pingCache[profileId] ?: return false
+        return SystemClock.elapsedRealtime() - cached.second < PING_CACHE_TTL_MS
+    }
+
+    /** Cancels every running latency test (used when the UI leaves the screen). */
+    fun cancelPings() {
+        batchPingJob?.cancel()
+        batchPingJob = null
+        pingJobs.values.forEach { runCatching { it.cancel() } }
+        pingJobs.clear()
+    }
+
+    override fun onCleared() {
+        cancelPings()
+        super.onCleared()
     }
 
     fun refreshSubscription(subscriptionId: Long?, onComplete: (Result<Int>) -> Unit = {}) {
@@ -197,6 +224,12 @@ class ConnectViewModel(private val container: AppContainer) : ViewModel() {
                 Result.success(0)
             }
 
+            // Resynced servers may have changed: their cached pings are stale.
+            if (targetSub != null) {
+                current.profiles
+                    .filter { it.subscriptionId == targetSub.id }
+                    .forEach { pingCache.remove(it.id) }
+            }
             if (subscriptionId != null) {
                 syncingSubIds.update { it - subscriptionId }
             } else {
@@ -268,6 +301,7 @@ class ConnectViewModel(private val container: AppContainer) : ViewModel() {
     }
 
     fun testProfilePing(profile: ServerProfileEntity) {
+        if (isPingFresh(profile.id)) return
         var acquired = false
         testingProfileIds.update { current ->
             if (profile.id in current) current
@@ -277,22 +311,31 @@ class ConnectViewModel(private val container: AppContainer) : ViewModel() {
             }
         }
         if (!acquired) return
-        viewModelScope.launch {
+        val job = viewModelScope.launch {
             try {
-                container.profileRepository.testProfileLatency(profile)
+                val latency = container.profileRepository.testProfileLatency(profile)
+                if (latency > 0L) {
+                    pingCache[profile.id] = latency to SystemClock.elapsedRealtime()
+                }
             } finally {
                 testingProfileIds.update { it - profile.id }
+                pingJobs.remove(profile.id)
             }
         }
+        pingJobs[profile.id] = job
     }
 
     fun testSubscriptionPing(subscriptionId: Long?) {
         val targets = uiState.value.profiles.filter { it.subscriptionId == subscriptionId }
         if (targets.isEmpty()) return
-        viewModelScope.launch {
+        // A new batch replaces the running one, and fresh cache entries are
+        // not measured again, so repeated calls stay cheap.
+        batchPingJob?.cancel()
+        batchPingJob = viewModelScope.launch {
             targets.chunked(4).forEach { batch ->
                 batch.map { profile ->
                     async {
+                        if (isPingFresh(profile.id)) return@async
                         var acquired = false
                         testingProfileIds.update { current ->
                             if (profile.id in current) current
@@ -303,9 +346,13 @@ class ConnectViewModel(private val container: AppContainer) : ViewModel() {
                         }
                         if (acquired) {
                             try {
-                                container.profileRepository.testProfileLatency(profile)
+                                val latency = container.profileRepository.testProfileLatency(profile)
+                                if (latency > 0L) {
+                                    pingCache[profile.id] = latency to SystemClock.elapsedRealtime()
+                                }
                             } finally {
                                 testingProfileIds.update { it - profile.id }
+                                pingJobs.remove(profile.id)
                             }
                         }
                     }
