@@ -739,24 +739,55 @@ class ExampleRobolectricTest {
   }
 
   @Test
-  fun `stale local proxy state is dropped when vpn is not connected`() = runBlocking {
+  fun `proxy endpoint is probed for liveness and never deleted by status`() {
     val context = ApplicationProvider.getApplicationContext<Context>()
+    val stateFile = java.io.File(context.filesDir, "local_proxy_state.json")
+
+    // Dead port: probe fails, endpoint is not served, but the file is kept
     com.xraypulse.app.vpn.LocalProxyState.publish(context, 45678, "secret123")
+    assertEquals(null, com.xraypulse.app.vpn.LocalProxyState.currentAlive(context))
+    assertTrue("state file must survive a failed probe", stateFile.exists())
 
-    // VPN not connected: stale state must be cleared and never served
-    assertEquals(
-      null,
-      com.xraypulse.app.vpn.LocalProxyState.currentForSync(context, vpnConnected = false)
-    )
-    assertEquals(null, com.xraypulse.app.vpn.LocalProxyState.current(context))
+    // Live loopback listener: the endpoint is served and the file survives
+    val server = java.net.ServerSocket(0, 1, java.net.InetAddress.getByName("127.0.0.1"))
+    try {
+      com.xraypulse.app.vpn.LocalProxyState.publish(context, server.localPort, "secret456")
+      val endpoint = com.xraypulse.app.vpn.LocalProxyState.currentAlive(context)
+      assertNotNull(endpoint)
+      assertEquals(server.localPort, endpoint!!.httpPort)
+      assertTrue("state file must survive a successful probe", stateFile.exists())
+    } finally {
+      server.close()
+      com.xraypulse.app.vpn.LocalProxyState.clear(context)
+    }
+  }
 
-    // Once connected, a freshly published endpoint is served
-    com.xraypulse.app.vpn.LocalProxyState.publish(context, 45679, "secret456")
-    val endpoint = com.xraypulse.app.vpn.LocalProxyState.currentForSync(context, vpnConnected = true)
-    assertNotNull(endpoint)
-    assertEquals(45679, endpoint!!.httpPort)
-
-    com.xraypulse.app.vpn.LocalProxyState.clear(context)
+  @Test
+  fun `dead proxy endpoint resolves to direct client without exceptions`() = runBlocking {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    val db = androidx.room.Room.inMemoryDatabaseBuilder(
+      context,
+      com.xraypulse.app.data.local.AppDatabase::class.java
+    ).allowMainThreadQueries().build()
+    try {
+      val repo = com.xraypulse.app.data.repository.ProfileRepository(
+        db.serverProfileDao(),
+        db.subscriptionDao(),
+        SettingsDataStore(context),
+        com.xraypulse.app.vpn.VpnPingClient(context),
+        appContext = context
+      )
+      com.xraypulse.app.vpn.LocalProxyState.publish(context, 45679, "secret")
+      // Dead endpoint: resolve must not throw, must go direct and keep the file
+      assertEquals(null, repo.resolveProxyEndpoint())
+      assertTrue(
+        "state file must be kept for the still-alive :vpn process",
+        java.io.File(context.filesDir, "local_proxy_state.json").exists()
+      )
+      com.xraypulse.app.vpn.LocalProxyState.clear(context)
+    } finally {
+      db.close()
+    }
   }
 
   @Test

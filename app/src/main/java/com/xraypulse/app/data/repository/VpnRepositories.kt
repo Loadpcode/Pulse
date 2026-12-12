@@ -66,12 +66,15 @@ class ProfileRepository(
         return buildHttpClient(endpoint) to (endpoint != null)
     }
 
-    private fun resolveProxyEndpoint(): LocalProxyState.Endpoint? {
+    /**
+     * Internal for tests: resolves the local proxy endpoint for sync traffic.
+     * Relies on a direct liveness probe instead of the in-memory session
+     * status: this process may have been started by WorkManager while the
+     * tunnel is alive in :vpn, with the status broadcast not yet received.
+     */
+    internal fun resolveProxyEndpoint(): LocalProxyState.Endpoint? {
         val appCtx = appContext ?: return null
-        // If the tunnel is not actually CONNECTED, any published proxy state
-        // is stale: the file is dropped and sync goes direct.
-        val vpnConnected = VpnSessionManager.state.value.status == VpnStatus.CONNECTED
-        return LocalProxyState.currentForSync(appCtx, vpnConnected)
+        return LocalProxyState.currentAlive(appCtx)
     }
 
     private fun buildHttpClient(endpoint: LocalProxyState.Endpoint?): OkHttpClient {

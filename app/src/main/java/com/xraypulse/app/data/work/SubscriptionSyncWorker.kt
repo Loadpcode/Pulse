@@ -10,6 +10,8 @@ import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import com.xraypulse.app.XrayPulseApp
 import com.xraypulse.app.model.AppSettings
+import com.xraypulse.app.vpn.VpnSessionManager
+import kotlinx.coroutines.delay
 import java.util.concurrent.TimeUnit
 
 /**
@@ -23,6 +25,11 @@ class SubscriptionSyncWorker(
 ) : CoroutineWorker(context, params) {
 
     override suspend fun doWork(): Result {
+        // WorkManager can start this worker in a fresh main process where the
+        // session state is still empty: ask the running service for its
+        // current status and give it a moment to answer before syncing.
+        runCatching { VpnSessionManager.syncFromRunningService(applicationContext) }
+        runCatching { delay(STATUS_SYNC_WAIT_MS) }
         val container = (applicationContext as? XrayPulseApp)?.container ?: return Result.success()
         val settings = container.settingsRepository.getSettingsOnce()
         if (!settings.autoUpdateSubscriptions) return Result.success()
@@ -35,6 +42,8 @@ class SubscriptionSyncWorker(
 
         // WorkManager does not allow periodic work more often than 15 minutes.
         const val MIN_INTERVAL_MINUTES = 15L
+
+        private const val STATUS_SYNC_WAIT_MS = 500L
     }
 }
 

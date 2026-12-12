@@ -17,6 +17,9 @@ object LocalProxyState {
     // Safety bound: if the :vpn process dies without cleanup, the state
     // cannot stay trusted longer than a day.
     private const val MAX_AGE_MS = 24L * 60 * 60 * 1000
+    // Fast local probe: a loopback TCP connect either answers immediately or
+    // the endpoint is dead.
+    private const val LIVENESS_PROBE_TIMEOUT_MS = 300
 
     data class Endpoint(val httpPort: Int, val secret: String)
 
@@ -34,17 +37,29 @@ object LocalProxyState {
     }
 
     /**
-     * Sync-time read: the published endpoint is only trusted while the tunnel
-     * is actually CONNECTED. Otherwise the state is a leftover from a killed
-     * :vpn process, so the file is removed and null is returned.
+     * Sync-time read with a direct liveness probe: the endpoint is only used
+     * if something actually accepts connections on its port. A published
+     * state whose :vpn process died fails the probe, and sync falls back to
+     * a direct request.
+     *
+     * The file is intentionally NOT removed here: this process may have been
+     * started from scratch by WorkManager while the tunnel is alive in :vpn
+     * (its status broadcast may not have arrived yet), and teardown clears
+     * the file itself.
      */
     @Synchronized
-    fun currentForSync(context: Context, vpnConnected: Boolean): Endpoint? {
-        if (!vpnConnected) {
-            clear(context)
-            return null
-        }
-        return current(context)
+    fun currentAlive(context: Context): Endpoint? {
+        val endpoint = current(context) ?: return null
+        val alive = runCatching {
+            java.net.Socket().use { socket ->
+                socket.connect(
+                    java.net.InetSocketAddress("127.0.0.1", endpoint.httpPort),
+                    LIVENESS_PROBE_TIMEOUT_MS
+                )
+            }
+            true
+        }.getOrDefault(false)
+        return if (alive) endpoint else null
     }
 
     @Synchronized
