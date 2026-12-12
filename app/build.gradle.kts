@@ -19,9 +19,18 @@ android {
     versionName = "1." + ((System.getenv("GITHUB_RUN_NUMBER") ?: "1").toIntOrNull() ?: 1)
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+  }
 
-    ndk {
-      abiFilters += listOf("arm64-v8a", "armeabi-v7a")
+  // ABI splits: one APK per ABI plus a universal fallback keeps the arm64
+  // download small (libv2ray dominates APK size). All variants share one
+  // versionCode: AGP 9 dropped the legacy per-output versionCode override,
+  // and uniqueness only matters for store uploads, not sideloading.
+  splits {
+    abi {
+      isEnable = true
+      reset()
+      include("arm64-v8a", "armeabi-v7a")
+      isUniversalApk = true
     }
   }
 

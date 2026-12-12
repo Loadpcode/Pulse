@@ -159,8 +159,6 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           if [ "${{ env.BUILD_FAILED }}" != "true" ]; then
-            REL=$(ls app/build/outputs/apk/release/*.apk 2>/dev/null | head -n1)
-            DBG=$(ls app/build/outputs/apk/debug/*.apk 2>/dev/null | head -n1)
             upload_with_retry() {
               local tag="$1" file="$2"
               local base
@@ -177,13 +175,23 @@ jobs:
             PUBLISHED_ALL=true
             STAMP=$(date -u "+%Y-%m-%d %H:%M UTC")
             SHORT_SHA="${GITHUB_SHA:0:8}"
-            if [ -n "$REL" ]; then
+            # ABI splits produce one APK per ABI plus a universal one: publish
+            # every built APK with its descriptive file name.
+            upload_dir() {
+              local tag="$1" dir="$2" apk
+              for apk in "$dir"/*.apk; do
+                [ -e "$apk" ] || continue
+                upload_with_retry "$tag" "$apk" || return 1
+              done
+              return 0
+            }
+            if compgen -G "app/build/outputs/apk/release/*.apk" >/dev/null; then
               gh release view release-apk >/dev/null 2>&1 || gh release create release-apk --title "Release APK (latest)" --notes "Автоматическая release-сборка последнего коммита main"
-              upload_with_retry release-apk "$REL" || PUBLISHED_ALL=false
+              upload_dir release-apk app/build/outputs/apk/release || PUBLISHED_ALL=false
             fi
-            if [ -n "$DBG" ]; then
+            if compgen -G "app/build/outputs/apk/debug/*.apk" >/dev/null; then
               gh release view debug-apk >/dev/null 2>&1 || gh release create debug-apk --title "Debug APK (latest)" --notes "Автоматическая debug-сборка последнего коммита main"
-              upload_with_retry debug-apk "$DBG" || PUBLISHED_ALL=false
+              upload_dir debug-apk app/build/outputs/apk/debug || PUBLISHED_ALL=false
             fi
             gh release edit release-apk --notes "Обновлено: $STAMP. Коммит: $SHORT_SHA. Автоматическая release-сборка (R8 + shrink)." >/dev/null 2>&1 || true
             # Mark the rolling release as "Latest" so it is always on top of the Releases page
