@@ -1071,7 +1071,7 @@ class ExampleRobolectricTest {
       val afterChange = db.serverProfileDao().getAllOnce()
       assertEquals(2, afterChange.size)
       assertEquals(profilesBefore.first().id, afterChange.first { it.name == "Alpha" }.id)
-      assertEquals("", db.subscriptionDao().getById(subId)!!.etag.takeIf { false } ?: "\"v3\"")
+      assertEquals("\"v3\"", db.subscriptionDao().getById(subId)!!.etag)
     } finally {
       db.close()
     }
