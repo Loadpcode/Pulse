@@ -158,12 +158,15 @@ object XrayConfigBuilder {
             .mapNotNull { part ->
                 val value = part.trim()
                 if (value.isEmpty()) return@mapNotNull null
-                if (value.length == 64 && value.all { it.isDigit() || it in 'a'..'f' || it in 'A'..'F' }) {
-                    return@mapNotNull value.lowercase()
+                // OpenSSL / Hysteria share the colon-separated hex format; Xray
+                // also strips ":" before decoding (transport_security.go).
+                val compact = value.replace(":", "")
+                if (compact.length == 64 && compact.all { it.isDigit() || it in 'a'..'f' || it in 'A'..'F' }) {
+                    return@mapNotNull compact.lowercase()
                 }
                 val decoded = runCatching {
                     android.util.Base64.decode(
-                        value.replace('-', '+').replace('_', '/'),
+                        compact.replace('-', '+').replace('_', '/'),
                         android.util.Base64.DEFAULT
                     )
                 }.getOrNull()

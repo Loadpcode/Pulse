@@ -551,4 +551,41 @@ class VpnCoreConfigTests {
         )
         assertEquals(null, XrayConfigBuilder.validateLaunchProfile(secure))
     }
+
+    @Test
+    fun `tls pins in hex colon and base64 formats all produce the same config value`() {
+        val hexPin = "e8e2d387fdbffeb38e9c9065cf30a97ee23c0e3d32ee6f78ffae40966befccc9"
+        val bytes = hexPin.chunked(2).map { it.toInt(16).toByte() }.toByteArray()
+        val base64Pin = android.util.Base64.encodeToString(bytes, android.util.Base64.NO_WRAP)
+        val colonPin = hexPin.chunked(2).joinToString(":").uppercase()
+
+        fun configFor(pin: String): String {
+            val profile = com.xraypulse.app.data.local.ServerProfileEntity(
+                name = "Pin",
+                protocol = VpnProtocol.TROJAN,
+                address = "pin.example.com",
+                port = 443,
+                credential = "password",
+                security = SecurityType.TLS,
+                pinSha256 = pin
+            )
+            return JSONObject(
+                XrayConfigBuilder.buildFullConfig(
+                    profile = profile,
+                    settings = AppSettings(),
+                    customRules = emptyList()
+                )
+            ).getJSONArray("outbounds").getJSONObject(0)
+                .getJSONObject("streamSettings")
+                .getJSONObject("tlsSettings")
+                .getString("pinnedPeerCertSha256")
+        }
+
+        val fromHex = configFor(hexPin)
+        val fromColon = configFor(colonPin)
+        val fromBase64 = configFor(base64Pin)
+        assertEquals(hexPin, fromHex)
+        assertEquals("colon-separated uppercase hex must normalize to lowercase hex", hexPin, fromColon)
+        assertEquals("base64 digest must convert to hex", hexPin, fromBase64)
+    }
 }
