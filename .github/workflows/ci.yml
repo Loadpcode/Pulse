@@ -188,6 +188,9 @@ jobs:
             }
             if compgen -G "app/build/outputs/apk/release/*.apk" >/dev/null; then
               gh release view release-apk >/dev/null 2>&1 || gh release create release-apk --title "Release APK (latest)" --notes "Автоматическая release-сборка последнего коммита main"
+              # Remove the legacy single-APK asset left by pre-split releases so
+              # users cannot accidentally download an outdated build.
+              gh release delete-asset release-apk app-release.apk -y >/dev/null 2>&1 || true
               upload_dir release-apk app/build/outputs/apk/release || PUBLISHED_ALL=false
               # Ship the third-party license notices with every release so APK
               # recipients get the required license texts alongside the binaries.
