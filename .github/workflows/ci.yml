@@ -189,6 +189,9 @@ jobs:
             if compgen -G "app/build/outputs/apk/release/*.apk" >/dev/null; then
               gh release view release-apk >/dev/null 2>&1 || gh release create release-apk --title "Release APK (latest)" --notes "Автоматическая release-сборка последнего коммита main"
               upload_dir release-apk app/build/outputs/apk/release || PUBLISHED_ALL=false
+              # Ship the third-party license notices with every release so APK
+              # recipients get the required license texts alongside the binaries.
+              upload_with_retry release-apk THIRD_PARTY_NOTICES.md || PUBLISHED_ALL=false
             fi
             if compgen -G "app/build/outputs/apk/debug/*.apk" >/dev/null; then
               gh release view debug-apk >/dev/null 2>&1 || gh release create debug-apk --title "Debug APK (latest)" --notes "Автоматическая debug-сборка последнего коммита main"
