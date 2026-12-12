@@ -671,6 +671,9 @@ class XrayVpnService : VpnService() {
                 // so no traffic bypasses, force the final state and stop the
                 // service instead of hanging in "Disconnecting…" forever.
                 VpnSessionManager.appendLog("Disconnect teardown timed out; forcing stop")
+                // Clear every published/shared piece of state before ending the process.
+                runCatching { LocalProxyState.clear(this@XrayVpnService) }
+                runCatching { File(filesDir, "vpn_launch_payload.json").delete() }
                 runCatching { vpnInterface?.close() }
                 vpnInterface = null
                 VpnSessionManager.setDisconnected()
@@ -679,6 +682,11 @@ class XrayVpnService : VpnService() {
                 // Best effort only: may block, but the service is already stopped.
                 runCatching { TProxyService.TProxyStopService() }
                 coreBridge.stopCore()
+                // This service only ever runs in the :vpn process (see the
+                // manifest). The user-visible state is already resolved and the
+                // TUN is closed, so a wedged native call would only leave a dead
+                // process with a stuck core in memory: end it.
+                android.os.Process.killProcess(android.os.Process.myPid())
             }
         }
     }
