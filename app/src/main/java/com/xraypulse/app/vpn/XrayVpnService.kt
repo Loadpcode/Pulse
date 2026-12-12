@@ -33,6 +33,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
@@ -271,11 +272,22 @@ class XrayVpnService : VpnService() {
 
                 if (myGeneration != tunnelGeneration.get()) return@withLock
 
+                // Xray runs purely on local SOCKS5/HTTP inbounds (tunFd = 0), so
+                // starting the core does not need the TUN fd: run both phases in
+                // parallel and log their durations to catch startup regressions.
+                val tunnelStartAtMs = System.currentTimeMillis()
+                val coreDeferred = serviceScope.async { coreBridge.startCore(runtimeConfigJson, 0) }
+                val tunStartedAtMs = System.currentTimeMillis()
                 val pfd = establishTun(payload)
+                VpnSessionManager.appendLog("TUN established in " + (System.currentTimeMillis() - tunStartedAtMs) + " ms")
                 if (pfd == null) {
+                    // Never leave the parallel core start running: wait for it,
+                    // then tear everything down through the usual error path.
+                    runCatching { coreDeferred.await() }
                     if (VpnSessionManager.state.value.status != VpnStatus.ERROR) {
                         VpnSessionManager.setError("Failed to establish Android TUN interface.")
                     }
+                    tearDownTunAndEngines()
                     stopForeground(STOP_FOREGROUND_REMOVE)
                     stopSelf()
                     return@withLock
@@ -284,8 +296,10 @@ class XrayVpnService : VpnService() {
 
                 startXrayLogTailing(xrayErrorLog)
 
-                // Xray runs purely on local SOCKS5/HTTP inbounds (tunFd = 0); hev-socks5-tunnel exclusively owns pfd.fd.
-                val coreResult = coreBridge.startCore(runtimeConfigJson, 0)
+                // hev-socks5-tunnel exclusively owns pfd.fd; the core only uses
+                // the local SOCKS/HTTP inbounds patched into runtimeConfigJson.
+                val coreResult = coreDeferred.await()
+                VpnSessionManager.appendLog("Xray core started in " + (System.currentTimeMillis() - tunnelStartAtMs) + " ms total")
                 if (coreResult.isFailure) {
                     val msg = coreResult.exceptionOrNull()?.message ?: "Xray-core startup failed"
                     VpnSessionManager.setError(msg)
@@ -348,6 +362,7 @@ class XrayVpnService : VpnService() {
                 }
 
                 VpnSessionManager.setConnected()
+                VpnSessionManager.appendLog("Tunnel ready in " + (System.currentTimeMillis() - tunnelStartAtMs) + " ms")
                 // Tell the system which physical network carries the tunnel so
                 // Wi-Fi <-> mobile switches do not leave stale sockets.
                 lastUnderlyingNetwork?.let { net ->
