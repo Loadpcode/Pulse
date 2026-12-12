@@ -24,6 +24,7 @@ import android.os.Messenger
 import android.os.ParcelFileDescriptor
 import android.os.PowerManager
 import androidx.core.app.NotificationCompat
+import androidx.core.content.ContextCompat
 import com.xraypulse.app.MainActivity
 import com.xraypulse.app.R
 import com.xraypulse.app.XrayPulseApp
@@ -86,7 +87,7 @@ class XrayVpnService : VpnService() {
         createNotificationChannel()
         registerNetworkCallbacks()
         screenInteractive = runCatching {
-            getSystemService(PowerManager::class.java)?.isInteractive
+            getSystemService(PowerManager::class.java)?.isInteractive ?: true
         }.getOrDefault(true)
         registerScreenStateReceiver()
     }
