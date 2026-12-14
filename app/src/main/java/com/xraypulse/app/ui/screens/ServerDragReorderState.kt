@@ -1,6 +1,7 @@
 package com.xraypulse.app.ui.screens
 
-import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.Animatable
+import androidx.compose.animation.core.AnimationVector1D
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.spring
@@ -45,7 +46,7 @@ class ServerDragReorderState(
 
     val isDragging: Boolean get() = draggedId != null
 
-    private val neighborOffsets = HashMap<Long, Animatable<Float>>()
+    private val neighborOffsets = HashMap<Long, Animatable<Float, AnimationVector1D>>()
     private var neighborAnimJob: Job? = null
     private var dropJob: Job? = null
 
@@ -75,7 +76,7 @@ class ServerDragReorderState(
         return y
     }
 
-    fun animatableFor(id: Long): Animatable<Float> =
+    fun animatableFor(id: Long): Animatable<Float, AnimationVector1D> =
         neighborOffsets.getOrPut(id) { Animatable(0f) }
 
     private fun indexOf(id: Long?): Int =
