@@ -78,6 +78,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -88,6 +89,7 @@ import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
@@ -107,7 +109,9 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
@@ -884,19 +888,7 @@ private fun SubscriptionCardWindow(
     val density = LocalDensity.current
     var showCardMenu by remember { mutableStateOf(false) }
 
-    var displayProfiles by remember { mutableStateOf(profiles) }
-    var draggedProfileId by remember { mutableStateOf<Long?>(null) }
-    var dragDeltaY by remember { mutableFloatStateOf(0f) }
-    val itemHeights = remember { mutableStateMapOf<Long, Int>() }
-    val pendingDropOffsets = remember { mutableStateMapOf<Long, Float>() }
-
-    LaunchedEffect(profiles) {
-        if (draggedProfileId == null) {
-            displayProfiles = profiles
-        }
-    }
-
-    val currentProfiles by rememberUpdatedState(displayProfiles)
+    val scope = rememberCoroutineScope()
     val currentSourceProfiles by rememberUpdatedState(profiles)
     val currentOnReorder by rememberUpdatedState(onReorderProfiles)
     val currentOnDraggingChange by rememberUpdatedState(onDraggingChange)
@@ -905,6 +897,23 @@ private fun SubscriptionCardWindow(
     val defaultRowHeightPx = remember(density) { with(density) { 56.dp.toPx() } }
     val boundaryOvershootPx = remember(density) { with(density) { 18.dp.toPx() } }
     val dragShadowPx = remember(density) { with(density) { 12.dp.toPx() } }
+
+    // Состояние перетаскивания вынесено в ServerDragReorderState: порядок в
+    // композиции не меняется, пока палец на экране, строки двигаются только
+    // через translationY.
+    val dragState = remember {
+        ServerDragReorderState(
+            scope = scope,
+            spacingPx = spacingPx,
+            defaultRowHeightPx = defaultRowHeightPx,
+            boundaryOvershootPx = boundaryOvershootPx,
+            onDraggingChanged = { currentOnDraggingChange(it) }
+        ).also { it.order = profiles }
+    }
+    LaunchedEffect(profiles) {
+        dragState.onSourceProfilesChanged(profiles)
+    }
+    val displayProfiles = dragState.order
 
     val cardSelectedProfile = remember(displayProfiles, selectedProfile?.id) {
         displayProfiles.find { it.id == selectedProfile?.id } ?: displayProfiles.firstOrNull()
@@ -1287,78 +1296,81 @@ private fun SubscriptionCardWindow(
 
                         val innerScrollState = rememberScrollState()
                         val needsInnerScroll = displayProfiles.size > 5
+                        val containerTopPx = remember { mutableFloatStateOf(0f) }
+                        val containerHeightPx = remember { mutableFloatStateOf(0f) }
+                        val pointerRootY = remember { mutableFloatStateOf(0f) }
                         val listContainerModifier = if (needsInnerScroll) {
                             Modifier
                                 .fillMaxWidth()
                                 .heightIn(max = 360.dp)
-                                .verticalScroll(innerScrollState, enabled = draggedProfileId == null)
+                                .onGloballyPositioned {
+                                    containerTopPx.floatValue = it.positionInRoot().y
+                                    containerHeightPx.floatValue = it.size.height.toFloat()
+                                }
+                                .verticalScroll(innerScrollState, enabled = !dragState.isDragging)
                         } else {
                             Modifier.fillMaxWidth()
+                        }
+
+                        // Автопрокрутка внутреннего списка у краёв при перетаскивании.
+                        val autoScrollEdgePx = remember(density) { with(density) { 48.dp.toPx() } }
+                        val autoScrollSpeedPx = remember(density) { with(density) { 300.dp.toPx() } }
+                        LaunchedEffect(dragState.draggedId, needsInnerScroll) {
+                            if (dragState.draggedId == null || !needsInnerScroll) return@LaunchedEffect
+                            var lastFrame = withFrameNanos { it }
+                            while (true) {
+                                val frame = withFrameNanos { it }
+                                val dt = (frame - lastFrame) / 1_000_000_000f
+                                lastFrame = frame
+                                val top = containerTopPx.floatValue
+                                val bottom = top + containerHeightPx.floatValue
+                                val pointerY = pointerRootY.floatValue
+                                val speed = when {
+                                    pointerY - top < autoScrollEdgePx ->
+                                        -autoScrollSpeedPx * (1f - ((pointerY - top) / autoScrollEdgePx).coerceIn(0f, 1f))
+                                    bottom - pointerY < autoScrollEdgePx ->
+                                        autoScrollSpeedPx * (1f - ((bottom - pointerY) / autoScrollEdgePx).coerceIn(0f, 1f))
+                                    else -> 0f
+                                }
+                                if (speed != 0f && dt > 0f) {
+                                    val consumed = innerScrollState.dispatchRawDelta(speed * dt)
+                                    if (consumed != 0f) dragState.onScrolled(consumed)
+                                }
+                            }
                         }
 
                         Column(
                             modifier = listContainerModifier,
                             verticalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
-                            displayProfiles.forEachIndexed { index, profile ->
+                            displayProfiles.forEach { profile ->
                                 key(profile.id) {
                                     val isSelected = profile.id == selectedProfile?.id
                                     val isTestingPing = profile.id in testingProfileIds
-                                    val isDragged = draggedProfileId == profile.id
+                                    val isDragged = dragState.draggedId == profile.id
 
                                     val selectedProgress by animateFloatAsState(
                                         targetValue = if (isSelected) 1f else 0f,
                                         animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing),
                                         label = "server_selected_progress"
                                     )
-                                    val dragScale by animateFloatAsState(
-                                        targetValue = if (isDragged) 1.045f else 1f,
-                                        animationSpec = spring(
-                                            dampingRatio = 0.55f,
-                                            stiffness = 700f
-                                        ),
-                                        label = "server_drag_scale"
-                                    )
-                                    val dragElevFactor by animateFloatAsState(
+                                    // Один пружинный источник подъёма: масштаб, тень и рамка.
+                                    val dragLift by animateFloatAsState(
                                         targetValue = if (isDragged) 1f else 0f,
                                         animationSpec = spring(
                                             dampingRatio = Spring.DampingRatioNoBouncy,
-                                            stiffness = 700f
+                                            stiffness = 600f
                                         ),
-                                        label = "server_drag_elevation"
+                                        label = "server_drag_lift"
                                     )
+                                    val dragScale = 1f + 0.03f * dragLift
 
-                                    var previousIndex by remember { mutableIntStateOf(index) }
-                                    val swapOffsetY = remember { Animatable(0f) }
+                                    val neighborOffset = remember(profile.id) { dragState.animatableFor(profile.id) }
+                                    var rowRootY by remember { mutableFloatStateOf(0f) }
 
-                                    LaunchedEffect(index, isDragged) {
-                                        if (isDragged) {
-                                            previousIndex = index
-                                        } else {
-                                            val dropResidual = pendingDropOffsets.remove(profile.id)
-                                            if (dropResidual != null && abs(dropResidual) > 0.5f) {
-                                                swapOffsetY.snapTo(dropResidual)
-                                                swapOffsetY.animateTo(
-                                                    targetValue = 0f,
-                                                    animationSpec = spring(
-                                                        dampingRatio = 0.75f,
-                                                        stiffness = 450f
-                                                    )
-                                                )
-                                            } else if (previousIndex != index) {
-                                                val rowStepPx = (itemHeights[profile.id]?.toFloat() ?: defaultRowHeightPx) + spacingPx
-                                                val delta = (previousIndex - index) * rowStepPx
-                                                swapOffsetY.snapTo(swapOffsetY.value + delta)
-                                                swapOffsetY.animateTo(
-                                                    targetValue = 0f,
-                                                    animationSpec = spring(
-                                                        dampingRatio = 0.75f,
-                                                        stiffness = 350f
-                                                    )
-                                                )
-                                            }
-                                            previousIndex = index
-                                        }
+                                    // Строка ушла из композиции — сбрасываем перетаскивание.
+                                    DisposableEffect(profile.id) {
+                                        onDispose { dragState.onRowRemoved(profile.id) }
                                     }
 
                                     val selectedRowBg = MaterialTheme.colorScheme.primary
@@ -1380,109 +1392,42 @@ private fun SubscriptionCardWindow(
                                         modifier = Modifier
                                             .fillMaxWidth()
                                             .zIndex(if (isDragged) 10f else 0f)
-                                            .onSizeChanged { itemHeights[profile.id] = it.height }
-                                            .graphicsLayer {
-                                                scaleX = dragScale
-                                                scaleY = dragScale
-                                                translationY = if (isDragged) dragDeltaY else swapOffsetY.value
-                                                shadowElevation = dragShadowPx * dragElevFactor
-                                                shape = ServerRowShape
-                                                clip = true
-                                            }
-                                            .tvFocusHighlight(cornerRadius = 16.dp, scaleOnFocus = 1.015f)
-                                            .then(
-                                                if (isDragged) {
-                                                    Modifier.border(
-                                                        width = 1.5.dp,
-                                                        color = MaterialTheme.colorScheme.primary.copy(alpha = 0.7f),
-                                                        shape = ServerRowShape
-                                                    )
-                                                } else {
-                                                    Modifier
-                                                }
-                                            )
-                                            .drawBehind { drawRect(rowBgColor) }
+                                            .onSizeChanged { dragState.itemHeights[profile.id] = it.height }
+                                            .onGloballyPositioned { rowRootY = it.positionInRoot().y }
                                             .pointerInput(profile.id) {
                                                 detectDragGesturesAfterLongPress(
                                                     onDragStart = {
                                                         haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                                        draggedProfileId = profile.id
-                                                        dragDeltaY = 0f
-                                                        currentOnDraggingChange(true)
+                                                        dragState.onDragStart(profile.id)
                                                     },
                                                     onDrag = { change, dragAmount ->
-                                                        if (draggedProfileId != profile.id) {
+                                                        if (dragState.draggedId != profile.id) {
                                                             return@detectDragGesturesAfterLongPress
                                                         }
                                                         change.consume()
-                                                        dragDeltaY += dragAmount.y
-
-                                                        val working = currentProfiles.toMutableList()
-                                                        var curIndex = working.indexOfFirst { it.id == profile.id }
-                                                        if (curIndex < 0) return@detectDragGesturesAfterLongPress
-
-                                                        var swapped = false
-                                                        while (curIndex < working.lastIndex) {
-                                                            val nextItem = working[curIndex + 1]
-                                                            val step = (itemHeights[nextItem.id]?.toFloat()
-                                                                ?: defaultRowHeightPx) + spacingPx
-                                                            if (dragDeltaY > step * 0.52f) {
-                                                                val moving = working[curIndex]
-                                                                working[curIndex] = nextItem
-                                                                working[curIndex + 1] = moving
-                                                                dragDeltaY -= step
-                                                                curIndex++
-                                                                swapped = true
-                                                            } else {
-                                                                break
-                                                            }
-                                                        }
-                                                        while (curIndex > 0) {
-                                                            val prevItem = working[curIndex - 1]
-                                                            val step = (itemHeights[prevItem.id]?.toFloat()
-                                                                ?: defaultRowHeightPx) + spacingPx
-                                                            if (dragDeltaY < -step * 0.52f) {
-                                                                val moving = working[curIndex]
-                                                                working[curIndex] = prevItem
-                                                                working[curIndex - 1] = moving
-                                                                dragDeltaY += step
-                                                                curIndex--
-                                                                swapped = true
-                                                            } else {
-                                                                break
-                                                            }
-                                                        }
-
-                                                        if (curIndex == 0 && dragDeltaY < -boundaryOvershootPx) {
-                                                            dragDeltaY = -boundaryOvershootPx
-                                                        } else if (curIndex == working.lastIndex && dragDeltaY > boundaryOvershootPx) {
-                                                            dragDeltaY = boundaryOvershootPx
-                                                        }
-
-                                                        if (swapped) {
-                                                            displayProfiles = working
+                                                        val previousTarget = dragState.targetIndex
+                                                        dragState.onDrag(dragAmount.y)
+                                                        pointerRootY.floatValue = rowRootY + change.position.y
+                                                        if (dragState.targetIndex != previousTarget) {
                                                             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                                         }
                                                     },
                                                     onDragEnd = {
-                                                        if (draggedProfileId == profile.id) {
-                                                            val finalOrder = currentProfiles.map { it.id }
-                                                            val oldOrder = currentSourceProfiles.map { it.id }
-                                                            pendingDropOffsets[profile.id] = dragDeltaY
-                                                            draggedProfileId = null
-                                                            dragDeltaY = 0f
-                                                            currentOnDraggingChange(false)
-                                                            if (finalOrder != oldOrder && finalOrder.size > 1) {
-                                                                currentOnReorder(finalOrder)
+                                                        if (dragState.draggedId == profile.id) {
+                                                            val newOrderIds = dragState.pendingOrderIds()
+                                                            dragState.beginDrop()
+                                                            val oldOrderIds = currentSourceProfiles.map { it.id }
+                                                            if (newOrderIds != null &&
+                                                                newOrderIds.size > 1 &&
+                                                                newOrderIds != oldOrderIds
+                                                            ) {
+                                                                currentOnReorder(newOrderIds)
                                                             }
                                                         }
                                                     },
                                                     onDragCancel = {
-                                                        if (draggedProfileId == profile.id) {
-                                                            displayProfiles = currentSourceProfiles
-                                                            draggedProfileId = null
-                                                            dragDeltaY = 0f
-                                                            currentOnDraggingChange(false)
+                                                        if (dragState.draggedId == profile.id) {
+                                                            dragState.onDragCancel()
                                                         }
                                                     }
                                                 )
@@ -1490,10 +1435,26 @@ private fun SubscriptionCardWindow(
                                             .clickable(
                                                 interactionSource = rowInteractionSource,
                                                 indication = if (isDragged) null else ripple(),
-                                                enabled = draggedProfileId == null
+                                                enabled = !dragState.isDragging
                                             ) {
                                                 onSelectProfile(profile.id)
                                             }
+                                            .graphicsLayer {
+                                                scaleX = dragScale
+                                                scaleY = dragScale
+                                                translationY = if (isDragged) dragState.dragOffsetY else neighborOffset.value
+                                                shadowElevation = dragShadowPx * dragLift
+                                                shape = ServerRowShape
+                                                clip = true
+                                            }
+                                            .tvFocusHighlight(cornerRadius = 16.dp, scaleOnFocus = 1.015f)
+                                            .border(
+                                                width = 1.5.dp,
+                                                color = MaterialTheme.colorScheme.primary
+                                                    .copy(alpha = 0.7f * dragLift),
+                                                shape = ServerRowShape
+                                            )
+                                            .drawBehind { drawRect(rowBgColor) }
                                             .padding(start = 12.dp, end = 6.dp, top = 6.dp, bottom = 6.dp)
                                             .testTag("server_list_item_${profile.id}"),
                                         verticalAlignment = Alignment.CenterVertically,
