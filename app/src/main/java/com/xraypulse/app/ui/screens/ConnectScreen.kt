@@ -1313,12 +1313,18 @@ private fun SubscriptionCardWindow(
                                     )
                                     val dragScale by animateFloatAsState(
                                         targetValue = if (isDragged) 1.045f else 1f,
-                                        animationSpec = tween(durationMillis = 160, easing = FastOutSlowInEasing),
+                                        animationSpec = spring(
+                                            dampingRatio = 0.55f,
+                                            stiffness = 700f
+                                        ),
                                         label = "server_drag_scale"
                                     )
                                     val dragElevFactor by animateFloatAsState(
                                         targetValue = if (isDragged) 1f else 0f,
-                                        animationSpec = tween(durationMillis = 160, easing = FastOutSlowInEasing),
+                                        animationSpec = spring(
+                                            dampingRatio = Spring.DampingRatioNoBouncy,
+                                            stiffness = 700f
+                                        ),
                                         label = "server_drag_elevation"
                                     )
 
@@ -1334,7 +1340,10 @@ private fun SubscriptionCardWindow(
                                                 swapOffsetY.snapTo(dropResidual)
                                                 swapOffsetY.animateTo(
                                                     targetValue = 0f,
-                                                    animationSpec = tween(durationMillis = 160, easing = FastOutSlowInEasing)
+                                                    animationSpec = spring(
+                                                        dampingRatio = 0.75f,
+                                                        stiffness = 450f
+                                                    )
                                                 )
                                             } else if (previousIndex != index) {
                                                 val rowStepPx = (itemHeights[profile.id]?.toFloat() ?: defaultRowHeightPx) + spacingPx
@@ -1342,7 +1351,10 @@ private fun SubscriptionCardWindow(
                                                 swapOffsetY.snapTo(swapOffsetY.value + delta)
                                                 swapOffsetY.animateTo(
                                                     targetValue = 0f,
-                                                    animationSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing)
+                                                    animationSpec = spring(
+                                                        dampingRatio = 0.75f,
+                                                        stiffness = 350f
+                                                    )
                                                 )
                                             }
                                             previousIndex = index
