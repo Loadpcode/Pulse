@@ -710,7 +710,6 @@ private fun XRayPulseSingleRoot(
                 AppSettingsScreen(
                     uiState = settingsUi,
                     onThemeModeChange = settingsViewModel::setThemeMode,
-                    onDynamicColorChange = settingsViewModel::setDynamicColor,
                     onLanguageChange = settingsViewModel::setLanguage,
                     onMarqueeChange = settingsViewModel::setMarqueeEnabled,
                     onVerboseLogChange = settingsViewModel::setVerboseLogging,
