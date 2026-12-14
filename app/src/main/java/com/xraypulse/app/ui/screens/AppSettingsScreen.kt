@@ -1,6 +1,5 @@
 package com.xraypulse.app.ui.screens
 
-import android.os.Build
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -48,7 +47,6 @@ import com.xraypulse.app.ui.viewmodel.SettingsUiState
 fun AppSettingsScreen(
     uiState: SettingsUiState,
     onThemeModeChange: (AppThemeMode) -> Unit,
-    onDynamicColorChange: (Boolean) -> Unit,
     onLanguageChange: (AppLanguage) -> Unit,
     onMarqueeChange: (Boolean) -> Unit,
     onVerboseLogChange: (Boolean) -> Unit,
@@ -87,7 +85,6 @@ fun AppSettingsScreen(
         AppSettingsContent(
             uiState = uiState,
             onThemeModeChange = onThemeModeChange,
-            onDynamicColorChange = onDynamicColorChange,
             onLanguageChange = onLanguageChange,
             onMarqueeChange = onMarqueeChange,
             onVerboseLogChange = onVerboseLogChange,
@@ -103,7 +100,6 @@ fun AppSettingsScreen(
 fun AppSettingsContent(
     uiState: SettingsUiState,
     onThemeModeChange: (AppThemeMode) -> Unit,
-    onDynamicColorChange: (Boolean) -> Unit,
     onLanguageChange: (AppLanguage) -> Unit,
     onMarqueeChange: (Boolean) -> Unit,
     onVerboseLogChange: (Boolean) -> Unit,
@@ -156,37 +152,6 @@ fun AppSettingsContent(
                         optionTestTag = { "settings_theme_${it.name}" }
                     )
 
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Column(
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .padding(end = 12.dp),
-                                verticalArrangement = Arrangement.spacedBy(2.dp)
-                            ) {
-                                Text(
-                                    text = stringResource(R.string.label_dynamic_color),
-                                    style = MaterialTheme.typography.bodyLarge
-                                )
-                                Text(
-                                    text = stringResource(R.string.label_dynamic_color_desc),
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                            Switch(
-                                checked = settings.dynamicColorEnabled,
-                                onCheckedChange = onDynamicColorChange,
-                                modifier = Modifier
-                                    .tvFocusHighlight(cornerRadius = 18.dp)
-                                    .testTag("settings_dynamic_color_switch")
-                            )
-                        }
-                    }
                 }
             }
 
