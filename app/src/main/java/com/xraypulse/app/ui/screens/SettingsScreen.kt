@@ -262,7 +262,6 @@ fun SettingsScreen(
                         SettingsDetailPane.APP -> AppSettingsContent(
                             uiState = uiState,
                             onThemeModeChange = onThemeModeChange,
-                            onDynamicColorChange = onDynamicColorChange,
                             onLanguageChange = onLanguageChange,
                             onMarqueeChange = onMarqueeChange,
                             onVerboseLogChange = onVerboseLogChange,
