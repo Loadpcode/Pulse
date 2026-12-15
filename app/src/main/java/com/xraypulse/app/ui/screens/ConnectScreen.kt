@@ -1,3 +1,4 @@
+successfully downloaded text file (SHA: ea12984c9a3f51e5ea3e6b908ee8139d49192fb5)
 package com.xraypulse.app.ui.screens
 
 import androidx.compose.animation.AnimatedContent
@@ -150,6 +151,7 @@ import com.xraypulse.app.ui.components.tvFocusHighlight
 import com.xraypulse.app.ui.viewmodel.ConnectUiState
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.isActive
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlin.math.abs
@@ -1343,7 +1345,7 @@ private fun SubscriptionCardWindow(
                                     awaitEachGesture {
                                         awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
                                         if (!dragState.isDragging && mainListState.isScrollInProgress) {
-                                            mainListState.stopScroll()
+                                            scope.launch { mainListState.stopScroll() }
                                             mainScrollSuppressed.value = true
                                             try {
                                                 waitForUpOrCancellation(pass = PointerEventPass.Initial)
