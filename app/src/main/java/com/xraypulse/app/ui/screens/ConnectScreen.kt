@@ -1,4 +1,3 @@
-successfully downloaded text file (SHA: c920b7954953eca25a3bf791c00e07106054f5b6)
 package com.xraypulse.app.ui.screens
 
 import androidx.compose.animation.AnimatedContent
