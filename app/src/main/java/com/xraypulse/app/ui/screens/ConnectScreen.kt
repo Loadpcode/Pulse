@@ -50,7 +50,11 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.stopScroll
+import androidx.compose.foundation.gestures.waitForUpOrCancellation
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
@@ -80,6 +84,7 @@ import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -109,6 +114,8 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.awaitEachGesture
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
@@ -160,10 +167,14 @@ private val StatusPillShape = RoundedCornerShape(18.dp)
 
 @Composable
 private fun rememberSmoothFlingBehavior(frictionMultiplier: Float = 0.68f): FlingBehavior {
-    val decaySpec = remember(frictionMultiplier) {
+    // Finish the fling once the velocity decays below ~30 dp/s: a tiny
+    // threshold leaves a long invisible tail during which the main list keeps
+    // scrolling (and keeps taking touch) after it visually stopped.
+    val absVelocityThresholdPx = with(LocalDensity.current) { 30.dp.toPx() }
+    val decaySpec = remember(frictionMultiplier, absVelocityThresholdPx) {
         exponentialDecay<Float>(
             frictionMultiplier = frictionMultiplier,
-            absVelocityThreshold = 0.1f
+            absVelocityThreshold = absVelocityThresholdPx
         )
     }
     return remember(decaySpec) {
@@ -230,6 +241,10 @@ fun ConnectScreen(
     }
 
     val listState = rememberLazyListState()
+    // Set while a gesture that started on a scrollable inner server list has
+    // stopped a main-list fling and taken over the gesture (see the pointer
+    // input on the inner list container in SubscriptionCardWindow).
+    val mainListScrollSuppressed = remember { mutableStateOf(false) }
     val smoothFlingBehavior = rememberSmoothFlingBehavior()
     val density = LocalDensity.current
     val squareBottomFromItemTopPx = remember(density) { with(density) { 198.dp.toPx() } }
@@ -250,7 +265,7 @@ fun ConnectScreen(
                 listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 0
             } else {
                 val visibleSquareBottomPx = heroInfo.offset - layoutInfo.viewportStartOffset + squareBottomFromItemTopPx
-                visibleSquareBottomPx <= squareHeightPx * 0.15f
+                visibleSquareBottomPx <= squareHeightPx * 0.5f
             }
         }
     }
@@ -544,7 +559,7 @@ fun ConnectScreen(
                     LazyColumn(
                         state = listState,
                         flingBehavior = smoothFlingBehavior,
-                        userScrollEnabled = !isDraggingServer,
+                        userScrollEnabled = !isDraggingServer && !mainListScrollSuppressed.value,
                         modifier = Modifier
                             .weight(0.58f)
                             .fillMaxHeight(),
@@ -581,6 +596,8 @@ fun ConnectScreen(
                                 onShareProfile = onShareProfile,
                                 onShareSubscription = { onShareSubscription(sub) },
                                 onShareServers = { onShareServers(subProfiles) },
+                                mainListState = listState,
+                                mainScrollSuppressed = mainListScrollSuppressed,
                                 modifier = Modifier.animateItem(
                                     fadeInSpec = tween(220, easing = FastOutSlowInEasing),
                                     placementSpec = null,
@@ -614,6 +631,8 @@ fun ConnectScreen(
                                     onShareProfile = onShareProfile,
                                     onShareSubscription = {},
                                     onShareServers = { onShareServers(localProfiles) },
+                                    mainListState = listState,
+                                    mainScrollSuppressed = mainListScrollSuppressed,
                                     modifier = Modifier.animateItem(
                                         fadeInSpec = tween(220, easing = FastOutSlowInEasing),
                                         placementSpec = null,
@@ -629,7 +648,7 @@ fun ConnectScreen(
                 LazyColumn(
                     state = listState,
                     flingBehavior = smoothFlingBehavior,
-                    userScrollEnabled = !isDraggingServer,
+                    userScrollEnabled = !isDraggingServer && !mainListScrollSuppressed.value,
                     modifier = Modifier
                         .widthIn(max = 640.dp)
                         .fillMaxSize()
@@ -707,6 +726,8 @@ fun ConnectScreen(
                             onShareProfile = onShareProfile,
                             onShareSubscription = { onShareSubscription(sub) },
                             onShareServers = { onShareServers(subProfiles) },
+                            mainListState = listState,
+                            mainScrollSuppressed = mainListScrollSuppressed,
                             modifier = Modifier.animateItem(
                                 fadeInSpec = tween(220, easing = FastOutSlowInEasing),
                                 placementSpec = null,
@@ -740,6 +761,8 @@ fun ConnectScreen(
                                 onShareProfile = onShareProfile,
                                 onShareSubscription = {},
                                 onShareServers = { onShareServers(localProfiles) },
+                                mainListState = listState,
+                                mainScrollSuppressed = mainListScrollSuppressed,
                                 modifier = Modifier.animateItem(
                                     fadeInSpec = tween(220, easing = FastOutSlowInEasing),
                                     placementSpec = null,
@@ -884,6 +907,8 @@ private fun SubscriptionCardWindow(
     onShareProfile: (ServerProfileEntity) -> Unit,
     onShareSubscription: () -> Unit,
     onShareServers: () -> Unit,
+    mainListState: LazyListState,
+    mainScrollSuppressed: MutableState<Boolean>,
     modifier: Modifier = Modifier
 ) {
     val haptic = LocalHapticFeedback.current
@@ -1308,6 +1333,25 @@ private fun SubscriptionCardWindow(
                                 .onGloballyPositioned {
                                     containerTopPx.floatValue = it.positionInRoot().y
                                     containerHeightPx.floatValue = it.size.height.toFloat()
+                                }
+                                // A touch on the scrollable inner list while the
+                                // main list is still flinging: stop the main list
+                                // and let this gesture belong to the inner list.
+                                // If the main list was standing, nothing is blocked
+                                // and overscroll still transfers to it.
+                                .pointerInput(mainListState) {
+                                    awaitEachGesture {
+                                        awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                                        if (!dragState.isDragging && mainListState.isScrollInProgress) {
+                                            mainListState.stopScroll()
+                                            mainScrollSuppressed.value = true
+                                            try {
+                                                waitForUpOrCancellation(pass = PointerEventPass.Initial)
+                                            } finally {
+                                                mainScrollSuppressed.value = false
+                                            }
+                                        }
+                                    }
                                 }
                                 .verticalScroll(innerScrollState, enabled = !dragState.isDragging)
                         } else {
