@@ -50,7 +50,7 @@ object VpnSessionManager {
     private const val EXTRA_TOTAL_RX = "total_rx"
     private const val EXTRA_TOTAL_TX = "total_tx"
     private const val EXTRA_XRAY_VERSION = "xray_version"
-    private const val EXTRA_LOG_LINE = "log_line"
+    private const val EXTRA_LOG_LINES = "log_lines"
     private const val EXTRA_LOGS_SNAPSHOT = "logs_snapshot"
 
     private val timeFormat = SimpleDateFormat("HH:mm:ss", Locale.US)
@@ -95,6 +95,14 @@ object VpnSessionManager {
     @Volatile
     private var mainAppContext: Context? = null
 
+    /**
+     * Mirrors the :vpn service's screen state (see XrayVpnService). Log batches
+     * are not delivered while the screen is off: a subscribed UI receives a
+     * full logs snapshot on subscribe anyway, and nothing else can display them.
+     */
+    @Volatile
+    internal var screenInteractive: Boolean = true
+
     @Volatile
     private var mainReceiverRegistered = false
 
@@ -112,19 +120,8 @@ object VpnSessionManager {
                 override fun onReceive(ctx: Context?, intent: Intent?) {
                     when (intent?.action) {
                         ACTION_VPN_LOG -> {
-                            val line = intent.getStringExtra(EXTRA_LOG_LINE) ?: return
-                            val incomingBody = line.substringAfter("] ", line)
-                            _state.update { current ->
-                                val lastLine = current.logs.lastOrNull()
-                                val lastBody = lastLine?.substringAfter("] ", lastLine)
-                                val isDualProcessStatusDup = lastBody == incomingBody &&
-                                    (incomingBody.startsWith("Connecting to ") || incomingBody == "Stopping VPN tunnel...")
-                                if (isDualProcessStatusDup) {
-                                    current
-                                } else {
-                                    current.copy(logs = (current.logs + line).takeLast(MAX_LOG_LINES))
-                                }
-                            }
+                            val lines = intent.getStringArrayListExtra(EXTRA_LOG_LINES) ?: return
+                            appendLogLines(lines)
                         }
 
                         ACTION_VPN_STATE_CHANGED -> {
@@ -191,8 +188,11 @@ object VpnSessionManager {
         val client = Messenger(
             object : Handler(Looper.getMainLooper()) {
                 override fun handleMessage(msg: Message) {
-                    if (msg.what == XrayVpnService.MSG_STATE_RESULT) {
-                        applyStateBundle(msg.data)
+                    when (msg.what) {
+                        XrayVpnService.MSG_STATE_RESULT -> applyStateBundle(msg.data)
+                        XrayVpnService.MSG_LOG_LINES -> appendLogLines(
+                            msg.data.getStringArrayList(EXTRA_LOG_LINES).orEmpty()
+                        )
                     }
                 }
             }
@@ -440,7 +440,10 @@ object VpnSessionManager {
                 txBytesPerSec = 0L,
                 totalRxBytes = 0L,
                 totalTxBytes = 0L,
-                lastGeneratedConfig = maskConfigJson(configJson)
+                // Masking walks the whole config JSON; the masked copy is only
+                // read in the main process (diagnostics preview), and this
+                // field never crosses processes, so skip the work in :vpn.
+                lastGeneratedConfig = if (mainAppContext != null) maskConfigJson(configJson) else ""
             )
         }
         _traffic.value = TrafficStats()
@@ -598,16 +601,14 @@ object VpnSessionManager {
                 flushPendingLogs()
             }
         }
-        val vpnCtx = vpnAppContext
-        if (vpnCtx != null && mainAppContext == null) {
-            val intent = Intent(ACTION_VPN_LOG).apply {
-                setPackage(vpnCtx.packageName)
-                putExtra(EXTRA_LOG_LINE, line)
-            }
-            runCatching { vpnCtx.sendBroadcast(intent) }
-        }
     }
 
+    /**
+     * Delivers the buffered batch as one message: direct Messenger subscribers
+     * (main-process UI) first, otherwise a single broadcast. Nothing is sent
+     * while the screen is off. Log lines are only produced cross-process from
+     * the :vpn service, so the broadcast path is skipped in the main process.
+     */
     private fun flushPendingLogs() {
         val lines = synchronized(pendingLogLines) {
             if (pendingLogLines.isEmpty()) return
@@ -615,8 +616,54 @@ object VpnSessionManager {
             pendingLogLines.clear()
             copy
         }
+        appendLogLines(lines)
+        if (!screenInteractive) return
+        val vpnCtx = vpnAppContext ?: return
+        if (mainAppContext != null) return
+        val subscribers = synchronized(stateSubscribers) { stateSubscribers.toList() }
+        if (subscribers.isNotEmpty()) {
+            var allDelivered = true
+            for (subscriber in subscribers) {
+                val message = Message.obtain(null, XrayVpnService.MSG_LOG_LINES)
+                message.data = Bundle().apply {
+                    putStringArrayList(EXTRA_LOG_LINES, ArrayList(lines))
+                }
+                val sent = runCatching { subscriber.send(message) }.isSuccess
+                if (!sent) {
+                    unregisterStateSubscriber(subscriber)
+                }
+                allDelivered = allDelivered && sent
+            }
+            if (allDelivered) return
+        }
+        val intent = Intent(ACTION_VPN_LOG).apply {
+            setPackage(vpnCtx.packageName)
+            putStringArrayListExtra(EXTRA_LOG_LINES, ArrayList(lines))
+        }
+        runCatching { vpnCtx.sendBroadcast(intent) }
+    }
+
+    /**
+     * Folds incoming log lines (local or cross-process) into the state, keeping
+     * the duplicate filter for status lines that can arrive twice: once from
+     * the :vpn process state snapshot and once from this process's own
+     * appendLog call.
+     */
+    private fun appendLogLines(lines: List<String>) {
+        if (lines.isEmpty()) return
         _state.update { current ->
-            current.copy(logs = (current.logs + lines).takeLast(MAX_LOG_LINES))
+            var logs = current.logs
+            for (line in lines) {
+                val incomingBody = line.substringAfter("] ", line)
+                val lastLine = logs.lastOrNull()
+                val lastBody = lastLine?.substringAfter("] ", lastLine)
+                val isDualProcessStatusDup = lastBody == incomingBody &&
+                    (incomingBody.startsWith("Connecting to ") || incomingBody == "Stopping VPN tunnel...")
+                if (!isDualProcessStatusDup) {
+                    logs = (logs + line).takeLast(MAX_LOG_LINES)
+                }
+            }
+            current.copy(logs = logs)
         }
     }
 

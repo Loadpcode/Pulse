@@ -28,7 +28,10 @@ import androidx.compose.material3.minimumInteractiveComponentSize
 import com.xraypulse.app.ui.components.SyncedTopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalClipboardManager
@@ -40,6 +43,8 @@ import androidx.compose.ui.unit.dp
 import com.xraypulse.app.R
 import com.xraypulse.app.ui.components.tvFocusHighlight
 import com.xraypulse.app.ui.theme.MonoMetricStyle
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import java.io.File
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -130,13 +135,17 @@ fun LogsContent(
 ) {
     val clipboard = LocalClipboardManager.current
     val context = LocalContext.current
-    val crashReport = remember {
-        runCatching { File(context.filesDir, "last_crash.txt").readText() }.getOrNull()
+    var crashReport by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(Unit) {
+        crashReport = withContext(Dispatchers.IO) {
+            runCatching { File(context.filesDir, "last_crash.txt").readText() }.getOrNull()
+        }
     }
-    val displayLines = if (crashReport.isNullOrBlank()) {
+    val crashLines = crashReport?.takeIf { it.isNotBlank() }?.lines()
+    val displayLines = if (crashLines == null) {
         logs
     } else {
-        listOf("=== LAST CRASH ===") + crashReport.lines() + listOf("=== END CRASH ===", "") + logs
+        listOf("=== LAST CRASH ===") + crashLines + listOf("=== END CRASH ===", "") + logs
     }
     Column(modifier = modifier) {
         if (showInlineActions) {
@@ -205,8 +214,7 @@ fun LogsContent(
                 verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 itemsIndexed(
-                    items = displayLines,
-                    key = { index, _ -> index }
+                    items = displayLines
                 ) { _, line ->
                     Text(
                         text = line,
