@@ -440,10 +440,10 @@ object VpnSessionManager {
                 txBytesPerSec = 0L,
                 totalRxBytes = 0L,
                 totalTxBytes = 0L,
-                // Masking walks the whole config JSON; the masked copy is only
-                // read in the main process (diagnostics preview), and this
-                // field never crosses processes, so skip the work in :vpn.
-                lastGeneratedConfig = if (mainAppContext != null) maskConfigJson(configJson) else ""
+                // The masked config preview is computed lazily by
+                // updatePreviewConfig (the diagnostics screen refreshes it on
+                // open); no config work on the connect path.
+                lastGeneratedConfig = ""
             )
         }
         _traffic.value = TrafficStats()

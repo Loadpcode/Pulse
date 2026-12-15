@@ -125,9 +125,13 @@ class XrayQuickSettingsTileService : TileService() {
             val customRules = container.routingRepository.getEnabledRulesOnce()
             val configJson = XrayConfigBuilder.buildFullConfig(targetProfile, settings, customRules)
             VpnLaunchStore.write(applicationContext, targetProfile, settings, configJson)
-            container.settingsRepository.setLastConnectedProfileId(targetProfile.id)
+            // Start the service before anything else: the payload is on disk and
+            // the service bring-up is the longest part of the connect.
             VpnSessionManager.setConnecting(targetProfile, configJson)
             XrayVpnService.start(applicationContext, targetProfile.id)
+            launch {
+                container.settingsRepository.setLastConnectedProfileId(targetProfile.id)
+            }
             updateTileForSession(VpnSessionManager.state.value)
         }
     }

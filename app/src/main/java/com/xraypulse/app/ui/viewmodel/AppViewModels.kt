@@ -265,6 +265,7 @@ class ConnectViewModel(private val container: AppContainer) : ViewModel() {
 
     fun startVpn(context: Context, profileId: Long) {
         val appContext = context.applicationContext
+        cancelPings()
         viewModelScope.launch(Dispatchers.IO) {
             val settings = container.settingsRepository.getSettingsOnce()
             val profile = container.profileRepository.getProfileById(profileId)
@@ -282,9 +283,13 @@ class ConnectViewModel(private val container: AppContainer) : ViewModel() {
             val customRules = container.routingRepository.getEnabledRulesOnce()
             val configJson = XrayConfigBuilder.buildFullConfig(profile, settings, customRules)
             com.xraypulse.app.vpn.VpnLaunchStore.write(appContext, profile, settings, configJson)
-            container.settingsRepository.setLastConnectedProfileId(profile.id)
+            // Start the service before anything else: the payload is on disk and
+            // the service bring-up is the longest part of the connect.
             VpnSessionManager.setConnecting(profile, configJson)
             XrayVpnService.start(appContext, profile.id)
+            viewModelScope.launch {
+                container.settingsRepository.setLastConnectedProfileId(profile.id)
+            }
         }
     }
 

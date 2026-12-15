@@ -30,17 +30,21 @@ import com.xraypulse.app.R
 import com.xraypulse.app.XrayPulseApp
 import com.xraypulse.app.model.SplitTunnelMode
 import com.xraypulse.app.model.VpnStatus
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import org.amnezia.awg.hevtunnel.TProxyService
 import java.io.File
@@ -58,6 +62,18 @@ class XrayVpnService : VpnService() {
     private var statsJob: Job? = null
     private var hevJob: Job? = null
     private var xrayLogJob: Job? = null
+
+    /** The in-flight startVpnTunnel coroutine, cancelled by stopVpnTunnel. */
+    @Volatile
+    private var connectJob: Job? = null
+
+    /**
+     * The parallel core start of the current connect. Not a child of
+     * [connectJob], so a cancellation must await it before stopping the core,
+     * or a still-running startCore would race the stop.
+     */
+    @Volatile
+    private var activeCoreStart: kotlinx.coroutines.Deferred<Result<Unit>>? = null
     @Volatile
     private var intentionalStop = false
     private val queryBinder = Binder()
@@ -240,186 +256,206 @@ class XrayVpnService : VpnService() {
 
     private fun startVpnTunnel(requestedProfileId: Long) {
         val myGeneration = tunnelGeneration.incrementAndGet()
-        serviceScope.launch {
-            tunnelMutex.withLock {
-                if (myGeneration != tunnelGeneration.get()) return@withLock
+        val job = serviceScope.launch {
+            var acquiredMutex = false
+            try {
+                tunnelMutex.withLock {
+                    acquiredMutex = true
+                    if (myGeneration != tunnelGeneration.get()) return@withLock
 
-                // System restarts (START_STICKY, Always-on VPN) start the service
-                // without extras, and the payload file is intentionally removed on
-                // user disconnect: rebuild the launch payload from the database
-                // instead of failing with "no profile selected".
-                val payload = VpnLaunchStore.read(this@XrayVpnService, requestedProfileId)
-                    ?: rebuildPayloadFromDatabase(requestedProfileId)
-                if (payload == null) {
-                    if (VpnSessionManager.state.value.status != VpnStatus.ERROR) {
-                        VpnSessionManager.setError(getString(R.string.error_no_profile_selected))
+                    // System restarts (START_STICKY, Always-on VPN) start the service
+                    // without extras, and the payload file is intentionally removed on
+                    // user disconnect: rebuild the launch payload from the database
+                    // instead of failing with "no profile selected".
+                    val payload = VpnLaunchStore.read(this@XrayVpnService, requestedProfileId)
+                        ?: rebuildPayloadFromDatabase(requestedProfileId)
+                    if (payload == null) {
+                        if (VpnSessionManager.state.value.status != VpnStatus.ERROR) {
+                            VpnSessionManager.setError(getString(R.string.error_no_profile_selected))
+                        }
+                        stopSelf()
+                        return@withLock
                     }
-                    stopSelf()
-                    return@withLock
-                }
 
-                if (payload.splitTunnelMode == SplitTunnelMode.ONLY_SELECTED &&
-                    payload.splitTunnelPackages.isEmpty()
-                ) {
-                    VpnSessionManager.setError(getString(R.string.error_no_apps_selected))
-                    stopForeground(STOP_FOREGROUND_REMOVE)
-                    stopSelf()
-                    return@withLock
-                }
-
-                // Random per-launch local credentials and ports: without auth any app
-                // on the device could use our loopback SOCKS/HTTP proxies.
-                val localSecret = newLocalSecret()
-                val effectiveSocksPort = findFreePort()
-                val effectiveHttpPort = findFreePort(exclude = effectiveSocksPort)
-                // Xray core writes its error log to a per-launch file in cacheDir;
-                // the tailer below streams new lines into the app log.
-                val xrayErrorLog = File(cacheDir, "xray_error.log")
-                runCatching {
-                    xrayErrorLog.delete()
-                    xrayErrorLog.createNewFile()
-                }
-                val runtimeConfigJson = patchRuntimeConfig(
-                    payload.configJson,
-                    socksPort = effectiveSocksPort,
-                    httpPort = effectiveHttpPort,
-                    secret = localSecret,
-                    logFile = xrayErrorLog
-                )
-
-                VpnSessionManager.setConnecting(
-                    profileId = payload.profileId,
-                    profileName = payload.profileName,
-                    protocol = payload.protocol,
-                    endpoint = payload.endpoint,
-                    configJson = payload.configJson
-                )
-
-                startForegroundWithType(
-                    buildNotification(
-                        title = getString(R.string.notif_connecting_title),
-                        subtitle = "${payload.profileName} (${payload.protocol.displayName})"
-                    )
-                )
-
-                // Tear down any previous run cleanly before starting newly selected server
-                intentionalStop = false
-                tearDownTunAndEngines()
-                previousHevJobJoin()
-
-                if (myGeneration != tunnelGeneration.get()) return@withLock
-
-                // Xray runs purely on local SOCKS5/HTTP inbounds (tunFd = 0), so
-                // starting the core does not need the TUN fd: run both phases in
-                // parallel and log their durations to catch startup regressions.
-                val tunnelStartAtMs = System.currentTimeMillis()
-                val coreDeferred = serviceScope.async { coreBridge.startCore(runtimeConfigJson, 0) }
-                val tunStartedAtMs = System.currentTimeMillis()
-                val pfd = establishTun(payload)
-                VpnSessionManager.appendLog("TUN established in " + (System.currentTimeMillis() - tunStartedAtMs) + " ms")
-                if (pfd == null) {
-                    // Never leave the parallel core start running: wait for it,
-                    // then tear everything down through the usual error path.
-                    runCatching { coreDeferred.await() }
-                    if (VpnSessionManager.state.value.status != VpnStatus.ERROR) {
-                        VpnSessionManager.setError("Failed to establish Android TUN interface.")
+                    if (payload.splitTunnelMode == SplitTunnelMode.ONLY_SELECTED &&
+                        payload.splitTunnelPackages.isEmpty()
+                    ) {
+                        VpnSessionManager.setError(getString(R.string.error_no_apps_selected))
+                        stopForeground(STOP_FOREGROUND_REMOVE)
+                        stopSelf()
+                        return@withLock
                     }
-                    tearDownTunAndEngines()
-                    stopForeground(STOP_FOREGROUND_REMOVE)
-                    stopSelf()
-                    return@withLock
-                }
-                vpnInterface = pfd
 
-                startXrayLogTailing(xrayErrorLog)
-
-                // hev-socks5-tunnel exclusively owns pfd.fd; the core only uses
-                // the local SOCKS/HTTP inbounds patched into runtimeConfigJson.
-                val coreResult = coreDeferred.await()
-                VpnSessionManager.appendLog("Xray core started in " + (System.currentTimeMillis() - tunnelStartAtMs) + " ms total")
-                if (coreResult.isFailure) {
-                    val msg = coreResult.exceptionOrNull()?.message ?: "Xray-core startup failed"
-                    VpnSessionManager.setError(msg)
-                    tearDownTunAndEngines()
-                    stopForeground(STOP_FOREGROUND_REMOVE)
-                    stopSelf()
-                    return@withLock
-                }
-
-                if (!waitForLocalSocksPort(effectiveSocksPort)) {
-                    VpnSessionManager.appendLog("Local SOCKS port " + effectiveSocksPort + " never became ready")
-                    VpnSessionManager.setError(getString(R.string.error_socks_port_timeout))
-                    tearDownTunAndEngines()
-                    stopForeground(STOP_FOREGROUND_REMOVE)
-                    stopSelf()
-                    return@withLock
-                }
-
-                if (myGeneration != tunnelGeneration.get()) {
-                    tearDownTunAndEngines()
-                    return@withLock
-                }
-
-                val hevConfigFile = writeHevTunnelConfig(payload.copy(socksPort = effectiveSocksPort), localSecret)
-                hevJob = serviceScope.launch {
+                    // Random per-launch local credentials and ports: without auth any app
+                    // on the device could use our loopback SOCKS/HTTP proxies.
+                    val localSecret = newLocalSecret()
+                    val effectiveSocksPort = findFreePort()
+                    val effectiveHttpPort = findFreePort(exclude = effectiveSocksPort)
+                    // Xray core writes its error log to a per-launch file in cacheDir;
+                    // the tailer below streams new lines into the app log.
+                    val xrayErrorLog = File(cacheDir, "xray_error.log")
                     runCatching {
-                        VpnSessionManager.appendLog(
-                            "Starting hev-socks5-tunnel (fd=${pfd.fd}, socks=127.0.0.1:$effectiveSocksPort, ipv6=${payload.enableIpv6})"
+                        xrayErrorLog.delete()
+                        xrayErrorLog.createNewFile()
+                    }
+                    val runtimeConfigJson = patchRuntimeConfig(
+                        payload.configJson,
+                        socksPort = effectiveSocksPort,
+                        httpPort = effectiveHttpPort,
+                        secret = localSecret,
+                        logFile = xrayErrorLog
+                    )
+
+                    VpnSessionManager.setConnecting(
+                        profileId = payload.profileId,
+                        profileName = payload.profileName,
+                        protocol = payload.protocol,
+                        endpoint = payload.endpoint,
+                        configJson = payload.configJson
+                    )
+
+                    startForegroundWithType(
+                        buildNotification(
+                            title = getString(R.string.notif_connecting_title),
+                            subtitle = "${payload.profileName} (${payload.protocol.displayName})"
                         )
-                        TProxyService.TProxyStartService(hevConfigFile.absolutePath, pfd.fd)
-                    }.onFailure { err ->
-                        VpnSessionManager.appendLog("hev-socks5-tunnel stopped: ${err.message}")
-                        if (!intentionalStop && vpnInterface != null && myGeneration == tunnelGeneration.get()) {
-                            VpnSessionManager.setError(err.message ?: "Tunnel engine failed")
-                            tearDownTunAndEngines()
-                            stopForeground(STOP_FOREGROUND_REMOVE)
-                            stopSelf()
+                    )
+
+                    // Tear down any previous run cleanly before starting newly selected server
+                    intentionalStop = false
+                    tearDownTunAndEngines()
+                    previousHevJobJoin()
+
+                    if (myGeneration != tunnelGeneration.get()) return@withLock
+
+                    // Xray runs purely on local SOCKS5/HTTP inbounds (tunFd = 0), so
+                    // starting the core does not need the TUN fd: run both phases in
+                    // parallel and log their durations to catch startup regressions.
+                    val tunnelStartAtMs = System.currentTimeMillis()
+                    val coreDeferred = serviceScope.async { coreBridge.startCore(runtimeConfigJson, 0) }
+                        .also { activeCoreStart = it }
+                    val tunStartedAtMs = System.currentTimeMillis()
+                    val pfd = establishTun(payload)
+                    VpnSessionManager.appendLog("TUN established in " + (System.currentTimeMillis() - tunStartedAtMs) + " ms")
+                    if (pfd == null) {
+                        // Never leave the parallel core start running: wait for it,
+                        // then tear everything down through the usual error path.
+                        runCatching { coreDeferred.await() }
+                        ensureActive()
+                        if (VpnSessionManager.state.value.status != VpnStatus.ERROR) {
+                            VpnSessionManager.setError("Failed to establish Android TUN interface.")
+                        }
+                        tearDownTunAndEngines()
+                        stopForeground(STOP_FOREGROUND_REMOVE)
+                        stopSelf()
+                        return@withLock
+                    }
+                    vpnInterface = pfd
+
+                    startXrayLogTailing(xrayErrorLog)
+
+                    // hev-socks5-tunnel exclusively owns pfd.fd; the core only uses
+                    // the local SOCKS/HTTP inbounds patched into runtimeConfigJson.
+                    val coreResult = coreDeferred.await()
+                    activeCoreStart = null
+                    ensureActive()
+                    VpnSessionManager.appendLog("Xray core started in " + (System.currentTimeMillis() - tunnelStartAtMs) + " ms total")
+                    if (coreResult.isFailure) {
+                        val msg = coreResult.exceptionOrNull()?.message ?: "Xray-core startup failed"
+                        VpnSessionManager.setError(msg)
+                        tearDownTunAndEngines()
+                        stopForeground(STOP_FOREGROUND_REMOVE)
+                        stopSelf()
+                        return@withLock
+                    }
+
+                    if (!waitForLocalSocksPort(effectiveSocksPort)) {
+                        VpnSessionManager.appendLog("Local SOCKS port " + effectiveSocksPort + " never became ready")
+                        VpnSessionManager.setError(getString(R.string.error_socks_port_timeout))
+                        tearDownTunAndEngines()
+                        stopForeground(STOP_FOREGROUND_REMOVE)
+                        stopSelf()
+                        return@withLock
+                    }
+                    ensureActive()
+
+                    if (myGeneration != tunnelGeneration.get()) {
+                        tearDownTunAndEngines()
+                        return@withLock
+                    }
+
+                    val hevConfigFile = writeHevTunnelConfig(payload.copy(socksPort = effectiveSocksPort), localSecret)
+                    hevJob = serviceScope.launch {
+                        runCatching {
+                            VpnSessionManager.appendLog(
+                                "Starting hev-socks5-tunnel (fd=${pfd.fd}, socks=127.0.0.1:$effectiveSocksPort, ipv6=${payload.enableIpv6})"
+                            )
+                            TProxyService.TProxyStartService(hevConfigFile.absolutePath, pfd.fd)
+                        }.onFailure { err ->
+                            VpnSessionManager.appendLog("hev-socks5-tunnel stopped: ${err.message}")
+                            if (!intentionalStop && vpnInterface != null && myGeneration == tunnelGeneration.get()) {
+                                VpnSessionManager.setError(err.message ?: "Tunnel engine failed")
+                                tearDownTunAndEngines()
+                                stopForeground(STOP_FOREGROUND_REMOVE)
+                                stopSelf()
+                            }
                         }
                     }
-                }
 
-                // Confirm the tunnel engine actually came up before reporting CONNECTED;
-                // TProxyStartService failures are handled asynchronously in the job above.
-                var engineReady = false
-                val engineDeadline = System.currentTimeMillis() + 2000L
-                while (System.currentTimeMillis() < engineDeadline) {
-                    if (runCatching { TProxyService.TProxyGetStats() }.getOrNull() != null) {
-                        engineReady = true
-                        break
+                    // Confirm the tunnel engine actually came up before reporting CONNECTED;
+                    // TProxyStartService failures are handled asynchronously in the job above.
+                    var engineReady = false
+                    val engineDeadline = System.currentTimeMillis() + 2000L
+                    while (System.currentTimeMillis() < engineDeadline) {
+                        ensureActive()
+                        if (runCatching { TProxyService.TProxyGetStats() }.getOrNull() != null) {
+                            engineReady = true
+                            break
+                        }
+                        delay(50L)
                     }
-                    delay(50L)
-                }
-                if (!engineReady) {
-                    VpnSessionManager.appendLog("Tunnel engine did not report stats within timeout")
-                    VpnSessionManager.setError(getString(R.string.error_tunnel_engine_timeout))
-                    tearDownTunAndEngines()
-                    stopForeground(STOP_FOREGROUND_REMOVE)
-                    stopSelf()
-                    return@withLock
-                }
+                    if (!engineReady) {
+                        VpnSessionManager.appendLog("Tunnel engine did not report stats within timeout")
+                        VpnSessionManager.setError(getString(R.string.error_tunnel_engine_timeout))
+                        tearDownTunAndEngines()
+                        stopForeground(STOP_FOREGROUND_REMOVE)
+                        stopSelf()
+                        return@withLock
+                    }
 
-                VpnSessionManager.setConnected()
-                VpnSessionManager.appendLog("Tunnel ready in " + (System.currentTimeMillis() - tunnelStartAtMs) + " ms")
-                // Tell the system which physical network carries the tunnel so
-                // Wi-Fi <-> mobile switches do not leave stale sockets.
-                lastUnderlyingNetwork?.let { net ->
-                    runCatching { setUnderlyingNetworks(arrayOf(net)) }
-                }
-                // Publish the local proxy endpoint so the main process can route
-                // its own traffic (subscription sync) through the VPN.
-                LocalProxyState.publish(this@XrayVpnService, effectiveHttpPort, localSecret)
-                val notifManager = getSystemService(NotificationManager::class.java)
-                notifManager.notify(
-                    NOTIFICATION_ID,
-                    buildNotification(
-                        title = getString(R.string.notif_connected_title),
-                        subtitle = "${payload.profileName} • ${payload.protocol.displayName}"
+                    VpnSessionManager.setConnected()
+                    VpnSessionManager.appendLog("Tunnel ready in " + (System.currentTimeMillis() - tunnelStartAtMs) + " ms")
+                    // Tell the system which physical network carries the tunnel so
+                    // Wi-Fi <-> mobile switches do not leave stale sockets.
+                    lastUnderlyingNetwork?.let { net ->
+                        runCatching { setUnderlyingNetworks(arrayOf(net)) }
+                    }
+                    // Publish the local proxy endpoint so the main process can route
+                    // its own traffic (subscription sync) through the VPN.
+                    LocalProxyState.publish(this@XrayVpnService, effectiveHttpPort, localSecret)
+                    val notifManager = getSystemService(NotificationManager::class.java)
+                    notifManager.notify(
+                        NOTIFICATION_ID,
+                        buildNotification(
+                            title = getString(R.string.notif_connected_title),
+                            subtitle = "${payload.profileName} • ${payload.protocol.displayName}"
+                        )
                     )
-                )
 
-                startStatsPolling()
+                    startStatsPolling()
+                }
+            } catch (err: CancellationException) {
+                if (acquiredMutex) {
+                    withContext(NonCancellable) {
+                        runCatching { activeCoreStart?.await() }
+                        tearDownTunAndEngines()
+                        previousHevJobJoin()
+                    }
+                }
+                throw err
             }
         }
+        connectJob = job
     }
 
     /**
@@ -756,18 +792,27 @@ class XrayVpnService : VpnService() {
     private fun stopVpnTunnel() {
         val myGeneration = tunnelGeneration.incrementAndGet()
         intentionalStop = true
+        // Cancel an in-flight connect before taking the mutex: its engines are
+        // torn down by its own cancellation handler, and it releases the mutex
+        // instead of continuing to run against a dead generation.
+        connectJob?.cancel()
         VpnSessionManager.setDisconnecting()
         serviceScope.launch {
             val stopped = withTimeoutOrNull(STOP_TEARDOWN_TIMEOUT_MS) {
                 tunnelMutex.withLock {
                     if (myGeneration != tunnelGeneration.get()) return@withLock
-                    tearDownTunAndEngines()
+                    tearDownTunAndEngines(stopCore = false)
                     previousHevJobJoin()
                     // The payload holds proxy credentials; do not keep it on disk while
                     // the VPN is not running.
                     runCatching { File(filesDir, "vpn_launch_payload.json").delete() }
+                    // User-visible state first; stopCore can block for seconds.
                     VpnSessionManager.setDisconnected()
                     stopForeground(STOP_FOREGROUND_REMOVE)
+                    // Still inside the mutex so a new startVpnTunnel cannot begin
+                    // until the previous core is fully stopped; stopSelf() stays
+                    // after stopCore so onDestroy cannot race it.
+                    runCatching { coreBridge.stopCore() }
                     stopSelf()
                 }
                 true
@@ -798,7 +843,15 @@ class XrayVpnService : VpnService() {
         }
     }
 
-    private fun tearDownTunAndEngines() {
+    /**
+     * Fast teardown: stop the tunnel engine, close the TUN immediately (no
+     * traffic can bypass while the rest winds down), cancel the pollers, and
+     * only then stop the core, which can block for seconds. Callers that need
+     * the user-visible disconnected state as early as possible pass
+     * stopCore = false and stop the core themselves at the right point.
+     */
+    private fun tearDownTunAndEngines(stopCore: Boolean = true) {
+        activeCoreStart = null
         lastUnderlyingNetwork = null
         lastPublishedTraffic = null
         LocalProxyState.clear(this)
@@ -807,9 +860,9 @@ class XrayVpnService : VpnService() {
         xrayLogJob?.cancel()
         xrayLogJob = null
         runCatching { TProxyService.TProxyStopService() }
-        coreBridge.stopCore()
         runCatching { vpnInterface?.close() }
         vpnInterface = null
+        if (stopCore) coreBridge.stopCore()
     }
 
     private fun pushLatestTraffic() {
