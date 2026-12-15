@@ -102,22 +102,6 @@ class XrayCoreBridge(private val context: Context) {
         return measureTcpPing(host, port)
     }
 
-    fun queryOutboundTraffic(): Pair<Long, Long>? {
-        val statsRaw = runCatching { controller?.queryAllOutboundTrafficStats() }.getOrNull()
-        if (statsRaw.isNullOrBlank()) return null
-        var uplink = 0L
-        var downlink = 0L
-        statsRaw.split(";").forEach { entry ->
-            val parts = entry.split(",")
-            if (parts.size == 3 && parts[0] == "proxy") {
-                val value = parts[2].toLongOrNull() ?: 0L
-                if (parts[1] == "uplink") uplink += value
-                if (parts[1] == "downlink") downlink += value
-            }
-        }
-        return downlink to uplink
-    }
-
     private fun measureTcpPing(host: String, port: Int): Long {
         val start = System.currentTimeMillis()
         return runCatching {

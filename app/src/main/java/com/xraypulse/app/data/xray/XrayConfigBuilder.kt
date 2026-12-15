@@ -64,21 +64,6 @@ object XrayConfigBuilder {
             put("loglevel", if (settings.verboseLogging) "debug" else "warning")
         })
 
-        root.put("stats", JSONObject())
-
-        root.put("policy", JSONObject().apply {
-            put("levels", JSONObject().apply {
-                put("0", JSONObject().apply {
-                    put("statsUserUplink", true)
-                    put("statsUserDownlink", true)
-                })
-            })
-            put("system", JSONObject().apply {
-                put("statsOutboundUplink", true)
-                put("statsOutboundDownlink", true)
-            })
-        })
-
         root.put("dns", JSONObject().apply {
             put("queryStrategy", if (settings.enableIpv6) "UseIP" else "UseIPv4")
             put("servers", JSONArray().apply {
@@ -113,7 +98,7 @@ object XrayConfigBuilder {
                     put("userLevel", 8)
                 })
                 put("sniffing", JSONObject().apply {
-                    put("enabled", true)
+                    put("enabled", false)
                     put("destOverride", JSONArray(listOf("http", "tls", "quic")))
                     put("routeOnly", false)
                 })
