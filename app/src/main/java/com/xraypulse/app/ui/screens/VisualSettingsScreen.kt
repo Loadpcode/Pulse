@@ -52,9 +52,12 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -70,6 +73,7 @@ import com.xraypulse.app.ui.components.PredictiveBackAlertDialog
 import com.xraypulse.app.ui.components.SoftSlidingSelector
 import com.xraypulse.app.ui.components.SoftValueSlider
 import com.xraypulse.app.ui.components.toComposeShape
+import com.xraypulse.app.ui.components.toDrawPath
 import com.xraypulse.app.ui.components.tvFocusHighlight
 import com.xraypulse.app.ui.theme.MonoMetricStyle
 import com.xraypulse.app.ui.viewmodel.SettingsUiState
@@ -560,13 +564,25 @@ private fun LiveShapePreviewBanner(
             ),
         contentAlignment = Alignment.Center
     ) {
+        val bannerFillColor = MaterialTheme.colorScheme.primary
+        val bannerBorderColor = MaterialTheme.colorScheme.primaryContainer
         Box(
             modifier = Modifier
                 .size(84.dp)
+                // Outer layer only rotates: no clip along the complex
+                // contour, so the border is not cut off at the edges.
                 .graphicsLayer { rotationZ = angleState.floatValue }
-                .clip(composeShape)
-                .background(MaterialTheme.colorScheme.primary)
-                .border(2.dp, MaterialTheme.colorScheme.primaryContainer, composeShape)
+                // Inner layer composites offscreen while the shape path is
+                // filled and stroked; the path is built once per size.
+                .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
+                .drawWithCache {
+                    val path = composeShape.toDrawPath(size, layoutDirection, this)
+                    val strokeWidthPx = 2.dp.toPx()
+                    onDrawBehind {
+                        drawPath(path, color = bannerFillColor)
+                        drawPath(path, color = bannerBorderColor, style = Stroke(width = strokeWidthPx))
+                    }
+                }
         )
         Icon(
             imageVector = AppIcons.PowerSettingsNew,
@@ -1016,23 +1032,26 @@ private fun ButtonShapeTile(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
+            val previewFillColor = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceContainerHighest
+            val previewBorderColor = if (selected) {
+                MaterialTheme.colorScheme.primaryContainer
+            } else {
+                MaterialTheme.colorScheme.outline.copy(alpha = 0.45f)
+            }
             Box(
                 modifier = Modifier
                     .size(42.dp)
-                    .clip(previewShape)
-                    .background(
-                        if (selected) MaterialTheme.colorScheme.primary
-                        else MaterialTheme.colorScheme.surfaceContainerHighest
-                    )
-                    .border(
-                        width = 1.5.dp,
-                        color = if (selected) {
-                            MaterialTheme.colorScheme.primaryContainer
-                        } else {
-                            MaterialTheme.colorScheme.outline.copy(alpha = 0.45f)
-                        },
-                        shape = previewShape
-                    ),
+                    // Shape path is filled and stroked once per size instead
+                    // of clipping to the outline, so the border is not cut off.
+                    .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
+                    .drawWithCache {
+                        val path = previewShape.toDrawPath(size, layoutDirection, this)
+                        val strokeWidthPx = 1.5.dp.toPx()
+                        onDrawBehind {
+                            drawPath(path, color = previewFillColor)
+                            drawPath(path, color = previewBorderColor, style = Stroke(width = strokeWidthPx))
+                        }
+                    },
                 contentAlignment = Alignment.Center
             ) {
                 Icon(

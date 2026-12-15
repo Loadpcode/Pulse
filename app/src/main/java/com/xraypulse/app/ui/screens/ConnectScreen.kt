@@ -96,14 +96,14 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.compositeOver
-import androidx.compose.ui.graphics.drawOutline
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
@@ -137,6 +137,7 @@ import com.xraypulse.app.ui.components.formatDuration
 import com.xraypulse.app.ui.components.formatExpireDate
 import com.xraypulse.app.ui.components.latencyBadgeColor
 import com.xraypulse.app.ui.components.toComposeShape
+import com.xraypulse.app.ui.components.toDrawPath
 import com.xraypulse.app.ui.components.tvFocusHighlight
 import com.xraypulse.app.ui.viewmodel.ConnectUiState
 import kotlinx.coroutines.delay
@@ -1949,23 +1950,21 @@ private fun ConnectSquareButton(
             modifier = buttonModifier
                 .size(squareSize)
                 .tvFocusHighlight(cornerRadius = cornerRadius, scaleOnFocus = 1.05f, strokeWidth = 3.dp)
-                .graphicsLayer {
-                    rotationZ = angleState.floatValue
-                    shape = resolvedShape
-                    clip = true
-                    if (elevated) {
-                        shadowElevation = 10.dp.toPx()
+                // Outer layer only rotates: no clip and no shadow along the
+                // complex contour, so the stroke is never cut off at the edges.
+                .graphicsLayer { rotationZ = angleState.floatValue }
+                // Inner layer composites offscreen while the shape path is
+                // filled and stroked; the path is built once per size.
+                .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
+                .drawWithCache {
+                    val path = resolvedShape.toDrawPath(size, layoutDirection, this)
+                    val strokeWidthPx = borderWidth.toPx() * 2f
+                    onDrawBehind {
+                        drawPath(path, color = buttonColor)
+                        drawPath(path, color = borderColor, style = Stroke(width = strokeWidthPx))
                     }
                 }
-                .drawBehind {
-                    drawRect(buttonColor)
-                    val outline = resolvedShape.createOutline(size, layoutDirection, this)
-                    drawOutline(
-                        outline = outline,
-                        color = borderColor,
-                        style = Stroke(width = borderWidth.toPx() * 2f)
-                    )
-                }
+                .clip(resolvedShape)
                 .clickable(onClick = onClick)
                 .testTag(testTagName)
         )

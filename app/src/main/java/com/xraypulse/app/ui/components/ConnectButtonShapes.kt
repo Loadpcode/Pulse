@@ -67,6 +67,23 @@ fun ConnectButtonShape.toComposeShape(
 }
 
 /**
+ * Builds a [Path] for this shape at [size]. Intended for use inside
+ * Modifier.drawWithCache: the path is built once per size and then drawn with
+ * drawPath (fill and stroke), so nothing needs to clip content to the shape
+ * outline and strokes stay fully visible at the edges.
+ */
+fun Shape.toDrawPath(
+    size: Size,
+    layoutDirection: LayoutDirection,
+    density: Density
+): Path {
+    return when (val outline = createOutline(size, layoutDirection, density)) {
+        is Outline.Generic -> outline.path
+        else -> Path().apply { addOutline(outline) }
+    }
+}
+
+/**
  * Caches a precomputed unit-square [Path] (centered around (0, 0) within [-0.5, 0.5])
  * and caches the resulting [Outline.Generic] for the most recent [Size], avoiding
  * per-frame trigonometry and Path allocations during rotation or recomposition.
