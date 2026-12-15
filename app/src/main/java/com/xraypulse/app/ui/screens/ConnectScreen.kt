@@ -1,3 +1,4 @@
+successfully downloaded text file (SHA: c920b7954953eca25a3bf791c00e07106054f5b6)
 package com.xraypulse.app.ui.screens
 
 import androidx.compose.animation.AnimatedContent
@@ -115,7 +116,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.PointerEventPass
-import androidx.compose.ui.input.pointer.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
