@@ -79,7 +79,13 @@ fun Shape.toDrawPath(
 ): Path {
     return when (val outline = createOutline(size, layoutDirection, density)) {
         is Outline.Generic -> outline.path
-        else -> Path().apply { addOutline(outline) }
+        else -> Path().apply {
+            when (outline) {
+                is Outline.Rectangle -> addRect(outline.rect)
+                is Outline.Rounded -> addRoundRect(outline.roundRect)
+                else -> Unit
+            }
+        }
     }
 }
 
