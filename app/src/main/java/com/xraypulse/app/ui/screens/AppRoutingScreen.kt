@@ -56,6 +56,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
@@ -438,13 +439,20 @@ private fun AppRoutingItemRow(
     onToggle: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val context = LocalContext.current
     val iconBitmap by produceState<ImageBitmap?>(
         initialValue = AppIconBitmapCache.get(app.packageName),
         key1 = app.packageName
     ) {
-        if (value == null && app.icon != null) {
+        if (value == null) {
+            // Decoded off the main thread and only for rows the LazyColumn
+            // actually composes, i.e. the visible ones.
             val decoded = withContext(Dispatchers.Default) {
-                runCatching { app.icon.toBitmap(72, 72).asImageBitmap() }.getOrNull()
+                runCatching {
+                    context.packageManager.getApplicationIcon(app.packageName)
+                        .toBitmap(72, 72)
+                        .asImageBitmap()
+                }.getOrNull()
             }
             if (decoded != null) {
                 AppIconBitmapCache.put(app.packageName, decoded)

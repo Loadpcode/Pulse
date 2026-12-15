@@ -17,7 +17,6 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -541,23 +540,23 @@ private fun XRayPulseSingleRoot(
                     )
             },
             popEnterTransition = {
-                fadeIn(tween(260, easing = LinearEasing)) +
+                fadeIn(tween(260, easing = FastOutSlowInEasing)) +
                     scaleIn(
                         initialScale = 0.93f,
                         transformOrigin = TransformOrigin.Center,
-                        animationSpec = tween(260, easing = LinearEasing)
+                        animationSpec = tween(260, easing = FastOutSlowInEasing)
                     )
             },
             popExitTransition = {
-                fadeOut(tween(240, easing = LinearEasing)) +
+                fadeOut(tween(240, easing = FastOutSlowInEasing)) +
                     slideOutHorizontally(
-                        animationSpec = tween(240, easing = LinearEasing),
+                        animationSpec = tween(240, easing = FastOutSlowInEasing),
                         targetOffsetX = { it / 6 }
                     ) +
                     scaleOut(
                         targetScale = 0.90f,
                         transformOrigin = TransformOrigin.Center,
-                        animationSpec = tween(240, easing = LinearEasing)
+                        animationSpec = tween(240, easing = FastOutSlowInEasing)
                     )
             },
             modifier = Modifier

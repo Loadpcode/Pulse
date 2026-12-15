@@ -1,6 +1,5 @@
 package com.xraypulse.app.model
 
-import android.graphics.drawable.Drawable
 import kotlinx.serialization.Serializable
 
 enum class VpnProtocol(val displayName: String, val scheme: String) {
@@ -232,8 +231,7 @@ data class AppSettings(
 data class InstalledAppInfo(
     val packageName: String,
     val label: String,
-    val isSystemApp: Boolean,
-    val icon: Drawable? = null
+    val isSystemApp: Boolean
 )
 
 data class VpnSessionState(

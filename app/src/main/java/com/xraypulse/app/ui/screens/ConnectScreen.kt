@@ -1472,8 +1472,8 @@ private fun SubscriptionCardWindow(
                                                 style = MaterialTheme.typography.bodyMedium,
                                                 color = rowTitleColor,
                                                 maxLines = 1,
-                                                overflow = if (marqueeEnabled) TextOverflow.Clip else TextOverflow.Ellipsis,
-                                                modifier = if (marqueeEnabled) {
+                                                overflow = if (marqueeEnabled && isSelected) TextOverflow.Clip else TextOverflow.Ellipsis,
+                                                modifier = if (marqueeEnabled && isSelected) {
                                                     Modifier.basicMarquee(iterations = Int.MAX_VALUE)
                                                 } else {
                                                     Modifier

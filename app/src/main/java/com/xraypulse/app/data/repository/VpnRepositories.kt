@@ -24,6 +24,7 @@ import com.xraypulse.app.vpn.VpnPingClient
 import com.xraypulse.app.vpn.VpnSessionManager
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.sample
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -112,7 +113,9 @@ class ProfileRepository(
         return builder.build()
     }
 
-    val profilesFlow: Flow<List<ServerProfileEntity>> = profileDao.observeAll()
+    // Ping results are written straight to the DB, so a batch ping emits many
+    // list updates in a row: sample() keeps recompositions to one per 250 ms.
+    val profilesFlow: Flow<List<ServerProfileEntity>> = profileDao.observeAll().sample(250)
     val subscriptionsFlow: Flow<List<SubscriptionEntity>> = subscriptionDao.observeAll()
 
     suspend fun getProfileById(id: Long): ServerProfileEntity? = profileDao.getById(id)
@@ -586,12 +589,10 @@ class RoutingRepository(
                 if (pkg == context.packageName) return@mapNotNull null
                 val label = info.loadLabel(pm)?.toString()?.takeIf { it.isNotBlank() } ?: pkg
                 val isSystem = (appInfo.flags and ApplicationInfo.FLAG_SYSTEM) != 0
-                val icon = runCatching { info.loadIcon(pm) }.getOrNull()
                 InstalledAppInfo(
                     packageName = pkg,
                     label = label,
-                    isSystemApp = isSystem,
-                    icon = icon
+                    isSystemApp = isSystem
                 )
             }
             .distinctBy { it.packageName }

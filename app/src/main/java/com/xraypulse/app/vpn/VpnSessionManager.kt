@@ -33,6 +33,7 @@ import java.util.Locale
 
 object VpnSessionManager {
     private const val MAX_LOG_LINES = 300
+    private const val LOG_FLUSH_INTERVAL_MS = 500L
     private const val DISCONNECT_WATCHDOG_MS = 12_000L
     private const val ACTION_VPN_STATE_CHANGED = "com.xraypulse.app.vpn.ACTION_VPN_STATE_CHANGED"
     private const val ACTION_VPN_LOG = "com.xraypulse.app.vpn.ACTION_VPN_LOG"
@@ -578,14 +579,24 @@ object VpnSessionManager {
         }
     }
 
+    // Log lines are buffered here and folded into the state at most twice a
+    // second, so a burst of log lines causes one recomposition instead of many.
+    private val pendingLogLines = mutableListOf<String>()
+
     fun appendLog(message: String) {
         val clean = message.trim()
         if (clean.isEmpty()) return
         val timestamp = synchronized(timeFormat) { timeFormat.format(Date()) }
         val line = "[$timestamp] $clean"
-        _state.update { current ->
-            val updated = (current.logs + line).takeLast(MAX_LOG_LINES)
-            current.copy(logs = updated)
+        val scheduleFlush = synchronized(pendingLogLines) {
+            pendingLogLines.add(line)
+            pendingLogLines.size == 1
+        }
+        if (scheduleFlush) {
+            watchdogScope.launch {
+                delay(LOG_FLUSH_INTERVAL_MS)
+                flushPendingLogs()
+            }
         }
         val vpnCtx = vpnAppContext
         if (vpnCtx != null && mainAppContext == null) {
@@ -597,7 +608,20 @@ object VpnSessionManager {
         }
     }
 
+    private fun flushPendingLogs() {
+        val lines = synchronized(pendingLogLines) {
+            if (pendingLogLines.isEmpty()) return
+            val copy = pendingLogLines.toList()
+            pendingLogLines.clear()
+            copy
+        }
+        _state.update { current ->
+            current.copy(logs = (current.logs + lines).takeLast(MAX_LOG_LINES))
+        }
+    }
+
     fun clearLogs() {
+        synchronized(pendingLogLines) { pendingLogLines.clear() }
         _state.update { it.copy(logs = emptyList()) }
     }
 }
