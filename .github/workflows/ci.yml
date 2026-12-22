@@ -48,7 +48,7 @@ jobs:
           # The full database ships every country and costs APK size plus core
           # startup decode time. Fail-open: keep the full database if the tool
           # or the trim step fails, so the build never breaks over this.
-          if command -v go >/dev/null 2>&1 && go install github.com/v2fly/geoip@latest; then
+          if command -v go >/dev/null 2>&1 && go install github.com/v2fly/geoip@dcb3001639b418c8cacbfb9a8b9422db12839cb7; then
             cat > /tmp/geoip-trim.json <<'EOF'
             {
               "input": [
@@ -104,30 +104,16 @@ jobs:
               -dname "CN=Android Debug,O=Android,C=US"
           fi
 
-      - name: Decode release keystore from secrets (if provided)
+      - name: Decode release keystore from secrets
         env:
           RELEASE_KEYSTORE_BASE64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
         run: |
-          if [ -n "$RELEASE_KEYSTORE_BASE64" ]; then
-            echo "$RELEASE_KEYSTORE_BASE64" | base64 -d > my-upload-key.jks
-            echo "Release keystore taken from repository secrets"
+          if [ -z "$RELEASE_KEYSTORE_BASE64" ]; then
+            echo "::error::RELEASE_KEYSTORE_BASE64 secret is not set; refusing to build a release APK signed with a generated key"
+            exit 1
           fi
-
-      - name: Restore release keystore (cache fallback)
-        uses: actions/cache@v4
-        with:
-          path: my-upload-key.jks
-          key: release-keystore-v1
-        continue-on-error: true
-
-      - name: Generate release keystore if missing (fallback)
-        run: |
-          if [ ! -f my-upload-key.jks ]; then
-            keytool -genkeypair -v -keystore my-upload-key.jks \
-              -storepass android -alias upload -keypass android \
-              -keyalg RSA -keysize 2048 -validity 10000 \
-              -dname "CN=XRay Pulse Release,O=XRay Pulse,C=US"
-          fi
+          echo "$RELEASE_KEYSTORE_BASE64" | base64 -d > my-upload-key.jks
+          echo "Release keystore taken from repository secrets"
 
       # NOTE: dependency verification metadata proved unreliable here: Gradle's
       # detached configurations (e.g. AAR metadata checks, Robolectric downloads)
@@ -144,7 +130,7 @@ jobs:
           set +e
           # --no-configuration-cache: lintVitalAnalyzeRelease (LintTool / DefaultConfigurableFileCollection)
           # cannot be serialized to the configuration cache on AGP 9.1.1 + Gradle 9.3.1.
-          gradle --dependency-verification=off --no-configuration-cache assembleDebug assembleRelease testDebugUnitTest --stacktrace 2>&1 | tee build.log
+          gradle --no-configuration-cache assembleDebug assembleRelease testDebugUnitTest --stacktrace 2>&1 | tee build.log
           rc=${PIPESTATUS[0]}
           set -e
           if [ "$rc" -eq 0 ]; then
@@ -232,6 +218,7 @@ jobs:
         with:
           script: |
             const fs = require('fs');
+            const repo = context.repo;
             let errs = '';
             let log = '';
             try {
@@ -259,7 +246,6 @@ jobs:
                 // API unavailable: keep the env-marker-based verdict
               }
             }
-            const repo = context.repo;
             const runUrl = process.env.RUN_URL;
             const base = 'Итог: ' + (failed ? 'СБОЙ' : 'успешно')
               + '\nRun: ' + runUrl

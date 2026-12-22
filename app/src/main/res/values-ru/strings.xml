@@ -13,6 +13,7 @@
     <string name="label_no_server_selected">Сервер не выбран</string>
     <string name="menu_import_clipboard">Буфер обмена</string>
     <string name="menu_manual_input">Ручной ввод</string>
+    <string name="dialog_import_link_title">Импорт по ссылке</string>
     <string name="hint_manual_link_input">vless://, vmess://, trojan://, hy2://, https://…</string>
     <string name="action_refresh">Обновить</string>
     <string name="action_toggle_list">Скрыть или показать список</string>
