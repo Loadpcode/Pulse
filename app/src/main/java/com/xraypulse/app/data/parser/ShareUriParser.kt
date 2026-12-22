@@ -109,7 +109,9 @@ object ShareUriParser {
             return null
         }
         val rawMode = query["mode"].orEmpty()
-        val security = mapSecurity(query["security"])
+        // A VLESS link without a security parameter is plain: treating a
+        // missing value as TLS produced a config that cannot connect.
+        val security = mapSecurity(query["security"] ?: "none")
         val allowInsecure = query["allowInsecure"] == "1" || query["allowInsecure"].equals("true", true)
 
         return ServerProfileEntity(
@@ -190,6 +192,7 @@ object ShareUriParser {
             alpn = json.optString("alpn"),
             allowInsecure = json.optBoolean("allowInsecure", false) ||
                 json.optInt("allowInsecure", 0) == 1,
+            pinSha256 = json.optString("pinSHA256").ifBlank { json.optString("pin") },
             subscriptionId = subscriptionId
         )
     }
@@ -294,9 +297,16 @@ object ShareUriParser {
             if (p.hostHeader.isNotBlank()) put("host", p.hostHeader)
             if (p.path.isNotBlank()) put("path", p.path)
             if (p.serviceName.isNotBlank()) put("serviceName", p.serviceName)
+            if (p.headerType.isNotBlank() && !p.headerType.equals("none", true)) {
+                put("headerType", p.headerType)
+            }
             if (p.transport == TransportType.XHTTP) {
                 if (p.xhttpMode.isNotBlank()) put("mode", p.xhttpMode)
                 if (p.xhttpExtra.isNotBlank()) put("extra", p.xhttpExtra)
+            } else if (p.transport == TransportType.GRPC &&
+                p.grpcMode.isNotBlank() && !p.grpcMode.equals("gun", true)
+            ) {
+                put("mode", p.grpcMode)
             }
             if (p.publicKey.isNotBlank()) put("pbk", p.publicKey)
             if (p.shortId.isNotBlank()) put("sid", p.shortId)
@@ -324,6 +334,7 @@ object ShareUriParser {
             put("sni", p.sni)
             put("alpn", p.alpn)
             put("fp", p.fingerprint)
+            if (p.pinSha256.isNotBlank()) put("pinSHA256", p.pinSha256)
         }
         val b64 = Base64.encodeToString(obj.toString().toByteArray(StandardCharsets.UTF_8), Base64.NO_WRAP)
         return "vmess://$b64"
@@ -339,6 +350,17 @@ object ShareUriParser {
             if (p.hostHeader.isNotBlank()) put("host", p.hostHeader)
             if (p.path.isNotBlank()) put("path", p.path)
             if (p.serviceName.isNotBlank()) put("serviceName", p.serviceName)
+            if (p.headerType.isNotBlank() && !p.headerType.equals("none", true)) {
+                put("headerType", p.headerType)
+            }
+            if (p.transport == TransportType.GRPC &&
+                p.grpcMode.isNotBlank() && !p.grpcMode.equals("gun", true)
+            ) {
+                put("mode", p.grpcMode)
+            }
+            if (p.publicKey.isNotBlank()) put("pbk", p.publicKey)
+            if (p.shortId.isNotBlank()) put("sid", p.shortId)
+            if (p.spiderX.isNotBlank()) put("spx", p.spiderX)
             if (p.allowInsecure) put("allowInsecure", "1")
             if (p.pinSha256.isNotBlank()) put("pinSHA256", p.pinSha256)
         }

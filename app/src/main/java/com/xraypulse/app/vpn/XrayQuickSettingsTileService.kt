@@ -151,7 +151,9 @@ class XrayQuickSettingsTileService : TileService() {
             val found = container.profileRepository.getProfileById(id)
             if (found != null) return settings to found
         }
-        return settings to container.profileRepository.getFirstProfileOrNull()
+        // No explicitly chosen target: never silently connect to the first
+        // profile in the database — open the app so the user picks a server.
+        return settings to null
     }
 
     private suspend fun updateTileForSession(session: VpnSessionState) {
@@ -209,7 +211,16 @@ class XrayQuickSettingsTileService : TileService() {
                     Intent.FLAG_ACTIVITY_SINGLE_TOP
             )
             if (profileId > 0L) {
+                // One-time token: any app can fire this explicit intent, so the
+                // profile id alone must not auto-connect. The token is written
+                // to a private file and consumed (deleted) by MainActivity.
+                val token = java.util.UUID.randomUUID().toString()
+                runCatching {
+                    java.io.File(filesDir, MainActivity.TILE_CONNECT_TOKEN_FILE)
+                        .writeText("$token $profileId ${System.currentTimeMillis()}")
+                }
                 putExtra(MainActivity.EXTRA_TILE_CONNECT_PROFILE_ID, profileId)
+                putExtra(MainActivity.EXTRA_TILE_CONNECT_TOKEN, token)
             }
         }
         withContext(Dispatchers.Main.immediate) {

@@ -321,27 +321,16 @@ class XrayVpnService : VpnService() {
                         )
                     )
 
-                    // Tear down any previous run cleanly before starting newly selected server
                     intentionalStop = false
-                    tearDownTunAndEngines()
-                    previousHevJobJoin()
 
-                    if (myGeneration != tunnelGeneration.get()) return@withLock
-
-                    // Xray runs purely on local SOCKS5/HTTP inbounds (tunFd = 0), so
-                    // starting the core does not need the TUN fd: run both phases in
-                    // parallel and log their durations to catch startup regressions.
-                    val tunnelStartAtMs = System.currentTimeMillis()
-                    val coreDeferred = serviceScope.async { coreBridge.startCore(runtimeConfigJson, 0) }
-                        .also { activeCoreStart = it }
+                    // Establish the new TUN before tearing down the previous run:
+                    // closing the old interface first would open a window where
+                    // app traffic leaves the device outside the tunnel while
+                    // switching servers.
                     val tunStartedAtMs = System.currentTimeMillis()
                     val pfd = establishTun(payload)
                     VpnSessionManager.appendLog("TUN established in " + (System.currentTimeMillis() - tunStartedAtMs) + " ms")
                     if (pfd == null) {
-                        // Never leave the parallel core start running: wait for it,
-                        // then tear everything down through the usual error path.
-                        runCatching { coreDeferred.await() }
-                        ensureActive()
                         if (VpnSessionManager.state.value.status != VpnStatus.ERROR) {
                             VpnSessionManager.setError("Failed to establish Android TUN interface.")
                         }
@@ -350,8 +339,23 @@ class XrayVpnService : VpnService() {
                         stopSelf()
                         return@withLock
                     }
+
+                    // Tear down any previous run cleanly before starting newly selected server
+                    tearDownTunAndEngines()
+                    previousHevJobJoin()
+
+                    if (myGeneration != tunnelGeneration.get()) {
+                        runCatching { pfd.close() }
+                        tearDownTunAndEngines()
+                        return@withLock
+                    }
                     vpnInterface = pfd
 
+                    // Xray runs purely on local SOCKS5/HTTP inbounds (tunFd = 0), so
+                    // starting the core does not need the TUN fd.
+                    val tunnelStartAtMs = System.currentTimeMillis()
+                    val coreDeferred = serviceScope.async { coreBridge.startCore(runtimeConfigJson, 0) }
+                        .also { activeCoreStart = it }
                     startXrayLogTailing(xrayErrorLog)
 
                     // hev-socks5-tunnel exclusively owns pfd.fd; the core only uses
@@ -801,18 +805,26 @@ class XrayVpnService : VpnService() {
             val stopped = withTimeoutOrNull(STOP_TEARDOWN_TIMEOUT_MS) {
                 tunnelMutex.withLock {
                     if (myGeneration != tunnelGeneration.get()) return@withLock
-                    tearDownTunAndEngines(stopCore = false)
+                    tearDownTunAndEngines(stopCore = false, stopTProxy = false)
                     previousHevJobJoin()
                     // The payload holds proxy credentials; do not keep it on disk while
                     // the VPN is not running.
                     runCatching { File(filesDir, "vpn_launch_payload.json").delete() }
-                    // User-visible state first; stopCore can block for seconds.
+                    // User-visible state first; the native stop calls below can
+                    // block for seconds or hang.
                     VpnSessionManager.setDisconnected()
                     stopForeground(STOP_FOREGROUND_REMOVE)
-                    // Still inside the mutex so a new startVpnTunnel cannot begin
-                    // until the previous core is fully stopped; stopSelf() stays
-                    // after stopCore so onDestroy cannot race it.
-                    runCatching { coreBridge.stopCore() }
+                    // Run the native stop calls in their own coroutine and only
+                    // wait a bounded time, so a wedged TProxyStopService or
+                    // stopLoop cannot hang the disconnect. The mutex stays held
+                    // while we wait, so a new startVpnTunnel cannot begin until
+                    // the stop finished or we gave up waiting; on timeout the
+                    // background job keeps stopping the old core.
+                    val engineStopJob = serviceScope.launch {
+                        runCatching { TProxyService.TProxyStopService() }
+                        runCatching { coreBridge.stopCore() }
+                    }
+                    withTimeoutOrNull(ENGINE_STOP_JOIN_TIMEOUT_MS) { engineStopJob.join() }
                     stopSelf()
                 }
                 true
@@ -848,9 +860,11 @@ class XrayVpnService : VpnService() {
      * traffic can bypass while the rest winds down), cancel the pollers, and
      * only then stop the core, which can block for seconds. Callers that need
      * the user-visible disconnected state as early as possible pass
-     * stopCore = false and stop the core themselves at the right point.
+     * stopCore = false and stop the core themselves at the right point; the
+     * same applies to stopTProxy for callers that run the native stops in
+     * their own coroutine.
      */
-    private fun tearDownTunAndEngines(stopCore: Boolean = true) {
+    private fun tearDownTunAndEngines(stopCore: Boolean = true, stopTProxy: Boolean = true) {
         activeCoreStart = null
         lastUnderlyingNetwork = null
         lastPublishedTraffic = null
@@ -859,7 +873,7 @@ class XrayVpnService : VpnService() {
         statsJob = null
         xrayLogJob?.cancel()
         xrayLogJob = null
-        runCatching { TProxyService.TProxyStopService() }
+        if (stopTProxy) runCatching { TProxyService.TProxyStopService() }
         runCatching { vpnInterface?.close() }
         vpnInterface = null
         if (stopCore) coreBridge.stopCore()
@@ -1034,6 +1048,7 @@ class XrayVpnService : VpnService() {
         private const val CHANNEL_ID = "xray_pulse_vpn_channel"
         private const val NOTIFICATION_ID = 4201
         private const val STOP_TEARDOWN_TIMEOUT_MS = 5_000L
+        private const val ENGINE_STOP_JOIN_TIMEOUT_MS = 2_500L
         private const val MAX_TAIL_CHUNK_BYTES = 128L * 1024L
         private const val MAX_TAIL_LINES_PER_TICK = 40
         private const val MAX_TAIL_WINDOW_BYTES = 2L * 1024L * 1024L
