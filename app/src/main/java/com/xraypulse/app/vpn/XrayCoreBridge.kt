@@ -5,8 +5,6 @@ import libv2ray.CoreCallbackHandler
 import libv2ray.CoreController
 import libv2ray.Libv2ray
 import java.io.File
-import java.net.InetSocketAddress
-import java.net.Socket
 
 class XrayCoreBridge(private val context: Context) {
 
@@ -93,22 +91,11 @@ class XrayCoreBridge(private val context: Context) {
 
     fun measureOutboundDelay(configJson: String, host: String, port: Int, testUrl: String = DEFAULT_TEST_URL): Long {
         ensureInitialized()
-        val xrayDelay = runCatching {
-            Libv2ray.measureOutboundDelay(configJson, testUrl)
-        }.getOrDefault(-1L)
-        if (xrayDelay > 0L) return xrayDelay
-
-        // Fallback TCP handshake latency if outbound real-delay test fails or times out
-        return measureTcpPing(host, port)
-    }
-
-    private fun measureTcpPing(host: String, port: Int): Long {
-        val start = System.currentTimeMillis()
+        // Only the real proxy-path delay counts: a plain TCP handshake to
+        // host:port can succeed while the tunnel is broken, and reporting it
+        // as latency would mark a non-working server as alive.
         return runCatching {
-            Socket().use { socket ->
-                socket.connect(InetSocketAddress(host, port), 3000)
-            }
-            (System.currentTimeMillis() - start).coerceAtLeast(1L)
+            Libv2ray.measureOutboundDelay(configJson, testUrl)
         }.getOrDefault(-1L)
     }
 

@@ -141,9 +141,8 @@ class ProfileRepository(
                 )
             }
         val insertedIds = profileDao.insertAll(orderedParsed)
-        if (insertedIds.isNotEmpty()) {
-            settingsDataStore.setSelectedProfileId(insertedIds.first())
-        }
+        // Importing never changes the user's selected server: the imported
+        // profiles appear in the list, the selection stays as the user set it.
         return insertedIds.size
     }
 
@@ -267,7 +266,15 @@ class ProfileRepository(
 
     suspend fun deleteProfile(profileId: Long) = withContext(Dispatchers.IO) {
         dbMutationMutex.withLock {
+            // A deleted subscription server must come back on the next sync:
+            // drop the subscription's conditional-request cache so the full
+            // body is re-downloaded instead of answered with 304/unchanged.
+            val profile = profileDao.getById(profileId)
+            val subscriptionId = profile?.subscriptionId
             profileDao.deleteById(profileId)
+            if (subscriptionId != null) {
+                subscriptionDao.clearConditionalCache(subscriptionId)
+            }
             val settings = settingsDataStore.getOnce()
             val selected = settings.selectedProfileId
             if (selected != null && profileDao.getById(selected) == null) {

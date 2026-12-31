@@ -132,6 +132,7 @@ import androidx.compose.ui.zIndex
 import com.xraypulse.app.R
 import com.xraypulse.app.data.local.ServerProfileEntity
 import com.xraypulse.app.data.local.SubscriptionEntity
+import com.xraypulse.app.data.parser.ShareUriParser
 import com.xraypulse.app.model.ButtonShapeParams
 import com.xraypulse.app.model.ConnectButtonShape
 import com.xraypulse.app.model.TransportType
@@ -217,6 +218,8 @@ fun ConnectScreen(
     onPingSubscription: (Long?) -> Unit,
     onImportClipboard: () -> Unit,
     onImportManualLink: (String) -> Unit,
+    pendingImportText: String? = null,
+    onConsumePendingImport: () -> Unit = {},
     onOpenSettings: () -> Unit,
     onShareProfile: (ServerProfileEntity) -> Unit = {},
     onShareSubscription: (SubscriptionEntity) -> Unit = {},
@@ -825,6 +828,20 @@ fun ConnectScreen(
             onConfirm = { linkText ->
                 showManualLinkDialog = false
                 onImportManualLink(linkText)
+            }
+        )
+    }
+
+    // Incoming share / clipboard imports ask for confirmation first: the
+    // dialog shows the parsed server or subscription address and the import
+    // happens only after the user presses "Add".
+    pendingImportText?.let { payload ->
+        ImportLinkConfirmDialog(
+            payload = payload,
+            onDismiss = onConsumePendingImport,
+            onConfirm = {
+                onConsumePendingImport()
+                onImportManualLink(payload)
             }
         )
     }
@@ -1806,6 +1823,63 @@ private fun ManualLinkInputDialog(
             }
         }
     )
+}
+
+@Composable
+private fun ImportLinkConfirmDialog(
+    payload: String,
+    onDismiss: () -> Unit,
+    onConfirm: () -> Unit
+) {
+    // Show the parsed server (name, protocol, endpoint) or the subscription
+    // URL so the user sees exactly what is about to be added.
+    val preview = remember(payload) { describeImportPayload(payload) }
+    PredictiveBackAlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+        shape = DialogCornerShape,
+        title = {
+            Text(
+                text = stringResource(R.string.dialog_import_link_title),
+                style = MaterialTheme.typography.titleLarge
+            )
+        },
+        text = {
+            Text(
+                text = preview,
+                style = MaterialTheme.typography.bodyMedium,
+                modifier = Modifier.testTag("import_link_preview")
+            )
+        },
+        confirmButton = {
+            Button(
+                onClick = onConfirm,
+                modifier = Modifier.testTag("import_link_confirm_button")
+            ) {
+                Text(stringResource(R.string.action_add))
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text(stringResource(R.string.action_cancel))
+            }
+        }
+    )
+}
+
+private fun describeImportPayload(raw: String): String {
+    val firstLine = raw.trim().lineSequence().firstOrNull().orEmpty().trim()
+    val parsed = ShareUriParser.parseSingle(firstLine)
+    if (parsed != null) {
+        val endpoint = "${parsed.address}:${parsed.port}"
+        return "${parsed.name} (${parsed.protocol.displayName} $endpoint)"
+    }
+    if (firstLine.startsWith("https://", ignoreCase = true) ||
+        firstLine.startsWith("http://", ignoreCase = true)
+    ) {
+        return firstLine
+    }
+    return firstLine.ifBlank { raw.take(200) }
 }
 
 @Composable

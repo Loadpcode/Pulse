@@ -13,6 +13,7 @@
     <string name="label_no_server_selected">No server configured</string>
     <string name="menu_import_clipboard">Clipboard</string>
     <string name="menu_manual_input">Manual Input</string>
+    <string name="dialog_import_link_title">Import link</string>
     <string name="hint_manual_link_input">vless://, vmess://, trojan://, hy2://, https://…</string>
     <string name="action_refresh">Refresh</string>
     <string name="action_toggle_list">Toggle server list</string>

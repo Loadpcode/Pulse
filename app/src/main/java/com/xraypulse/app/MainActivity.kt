@@ -276,10 +276,25 @@ class MainActivity : ComponentActivity() {
 
     private fun extractTileConnectProfile(intent: Intent?) {
         val profileId = intent?.getLongExtra(EXTRA_TILE_CONNECT_PROFILE_ID, -1L) ?: -1L
-        if (profileId > 0L) {
-            tileConnectProfileIdState.longValue = profileId
-            intent?.removeExtra(EXTRA_TILE_CONNECT_PROFILE_ID)
-        }
+        if (profileId <= 0L) return
+        val token = intent?.getStringExtra(EXTRA_TILE_CONNECT_TOKEN)
+            ?: return
+        // The extra alone can be sent by any app; only a token our own tile
+        // just wrote (not consumed yet, not expired) may auto-connect.
+        val tokenFile = java.io.File(filesDir, TILE_CONNECT_TOKEN_FILE)
+        val parts = runCatching { tokenFile.readText().trim().split(" ") }.getOrNull()
+        val tokenValid = parts != null && parts.size == 3 &&
+            parts[0] == token &&
+            parts[1] == profileId.toString() &&
+            parts[2].toLongOrNull()?.let { age ->
+                age in 0..TILE_CONNECT_TOKEN_TTL_MS
+            } == true
+        // Consume the file even on a failed check so a stale token can never
+        // be accepted later.
+        runCatching { tokenFile.delete() }
+        if (!tokenValid) return
+        tileConnectProfileIdState.longValue = profileId
+        intent?.removeExtra(EXTRA_TILE_CONNECT_PROFILE_ID)
     }
 
     private fun extractIncomingShareIntent(intent: Intent?) {
@@ -291,6 +306,9 @@ class MainActivity : ComponentActivity() {
 
     companion object {
         const val EXTRA_TILE_CONNECT_PROFILE_ID = "extra_tile_connect_profile_id"
+        const val EXTRA_TILE_CONNECT_TOKEN = "extra_tile_connect_token"
+        const val TILE_CONNECT_TOKEN_FILE = "tile_connect_token"
+        private const val TILE_CONNECT_TOKEN_TTL_MS = 2 * 60_000L
     }
 }
 
@@ -323,6 +341,7 @@ private fun XRayPulseSingleRoot(
     }
 
     var pendingConnectProfileId by remember { mutableLongStateOf(-1L) }
+    var pendingImportTextState by remember { mutableStateOf<String?>(null) }
     var activeErrorSnackbarJob by remember { mutableStateOf<Job?>(null) }
 
     suspend fun displayTimedErrorSnackbar(message: String, allowLogsAction: Boolean) {
@@ -492,7 +511,9 @@ private fun XRayPulseSingleRoot(
         if (incomingShareSeq > 0 && !payload.isNullOrBlank()) {
             onConsumeIncomingShareRequest()
             navController.popBackStack(ConnectRoute, inclusive = false)
-            importRawLink(payload)
+            // Not imported directly: ConnectScreen shows the confirmation
+            // dialog with the parsed address first.
+            pendingImportTextState = payload
         }
     }
 
@@ -610,9 +631,17 @@ private fun XRayPulseSingleRoot(
                     onPingSubscription = connectViewModel::testSubscriptionPing,
                     onImportClipboard = {
                         val text = clipboard.getText()?.text?.trim().orEmpty()
-                        importRawLink(text)
+                        if (text.isEmpty()) {
+                            importRawLink(text)
+                        } else {
+                            // Confirmation dialog first: the clipboard can hold
+                            // anything, nothing is imported without "Add".
+                            pendingImportTextState = text
+                        }
                     },
                     onImportManualLink = ::importRawLink,
+                    pendingImportText = pendingImportTextState,
+                    onConsumePendingImport = { pendingImportTextState = null },
                     onOpenSettings = { navController.navigate(SettingsRoute) },
                     onShareProfile = { profile ->
                         shareText(

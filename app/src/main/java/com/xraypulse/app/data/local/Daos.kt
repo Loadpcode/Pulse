@@ -99,6 +99,14 @@ interface SubscriptionDao {
     @Query("UPDATE subscriptions SET name = :name WHERE id = :id")
     suspend fun renameById(id: Long, name: String)
 
+    /**
+     * Drops the conditional-request cache (ETag / Last-Modified / body hash):
+     * after a profile is deleted, the next sync must download and re-apply
+     * the full body, otherwise the deleted server is never restored.
+     */
+    @Query("UPDATE subscriptions SET etag = '', lastModified = '', bodySha256 = '' WHERE id = :id")
+    suspend fun clearConditionalCache(id: Long)
+
     @Query("DELETE FROM subscriptions WHERE id = :id")
     suspend fun deleteById(id: Long)
 }
