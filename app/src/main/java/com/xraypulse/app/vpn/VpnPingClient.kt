@@ -21,8 +21,6 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
-import java.net.InetSocketAddress
-import java.net.Socket
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicInteger
 
@@ -84,17 +82,21 @@ class VpnPingClient(context: Context) {
                 val result = withTimeoutOrNull(8_500L) { deferred.await() }
                 pending.remove(requestId)
                 scheduleIdleUnbind()
+                // Таймаут — это нерабочий сервер: возвращаем -1, а не
+                // подменяем TCP-пингом, иначе мёртвый сервер выглядит живым.
                 if (result != null) {
                     return@withContext result
                 }
+                return@withContext -1L
             } else {
                 pending.remove(requestId)
                 scheduleIdleUnbind()
             }
         }
 
-        // Pure JVM socket fallback when service binding is unavailable (e.g. Robolectric unit tests)
-        measureTcpPing(host, port)
+        // Сервис пингов недоступен (например, юнит-тесты без :vpn): ядро
+        // недостижимо, честный ответ — «нет данных».
+        -1L
     }
 
     private suspend fun getOrBindMessenger(): Messenger? {
@@ -222,14 +224,4 @@ class VpnPingClient(context: Context) {
         }
     }
 
-    private fun measureTcpPing(host: String, port: Int): Long {
-        if (host.isBlank() || port <= 0) return -1L
-        val start = System.currentTimeMillis()
-        return runCatching {
-            Socket().use { socket ->
-                socket.connect(InetSocketAddress(host, port), 3000)
-            }
-            (System.currentTimeMillis() - start).coerceAtLeast(1L)
-        }.getOrDefault(-1L)
-    }
 }

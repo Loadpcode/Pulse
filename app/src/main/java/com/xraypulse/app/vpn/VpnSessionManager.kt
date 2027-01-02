@@ -209,7 +209,15 @@ object VpnSessionManager {
                 }
             }
 
-            override fun onServiceDisconnected(name: ComponentName?) = Unit
+            override fun onServiceDisconnected(name: ComponentName?) {
+                // Канал состояния привязан только к работающему сервису, так
+                // что этот колбэк срабатывает ровно при незапланированной
+                // гибели процесса :vpn — UI не должен оставаться в «Подключено».
+                val status = _state.value.status
+                if (status == VpnStatus.CONNECTED || status == VpnStatus.CONNECTING) {
+                    setError(appCtx.getString(com.xraypulse.app.R.string.error_vpn_process_died))
+                }
+            }
         }
         stateChannelConnection = conn
         // No AUTO_CREATE: the channel only attaches to an already running

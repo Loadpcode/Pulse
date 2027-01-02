@@ -14,9 +14,6 @@ import org.json.JSONObject
  */
 object LocalProxyState {
     private const val FILE_NAME = "local_proxy_state.json"
-    // Safety bound: if the :vpn process dies without cleanup, the state
-    // cannot stay trusted longer than a day.
-    private const val MAX_AGE_MS = 24L * 60 * 60 * 1000
     // Fast local probe: a loopback TCP connect either answers immediately or
     // the endpoint is dead.
     private const val LIVENESS_PROBE_TIMEOUT_MS = 300
@@ -30,7 +27,6 @@ object LocalProxyState {
                 JSONObject()
                     .put("httpPort", httpPort)
                     .put("secret", secret)
-                    .put("publishedAt", System.currentTimeMillis())
                     .toString()
             )
         }
@@ -74,8 +70,8 @@ object LocalProxyState {
         val json = JSONObject(file.readText())
         val port = json.optInt("httpPort", 0)
         val secret = json.optString("secret", "")
-        val publishedAt = json.optLong("publishedAt", 0L)
-        val fresh = publishedAt > 0L && System.currentTimeMillis() - publishedAt <= MAX_AGE_MS
-        if (port in 1024..65535 && secret.isNotBlank() && fresh) Endpoint(port, secret) else null
+        // Без проверки возраста: живость решает liveness-проба, а «протухший»
+        // файл раньше сам отключал резервную загрузку после суток соединения.
+        if (port in 1024..65535 && secret.isNotBlank()) Endpoint(port, secret) else null
     }.getOrNull()
 }
