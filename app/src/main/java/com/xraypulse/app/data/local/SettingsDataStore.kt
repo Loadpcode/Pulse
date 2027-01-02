@@ -176,6 +176,10 @@ class SettingsDataStore(context: Context) {
         dataStore.edit { it[Keys.BYPASS_LAN] = bypass }
     }
 
+    suspend fun setRoutingPreset(preset: RoutingPreset) {
+        dataStore.edit { it[Keys.ROUTING_PRESET] = preset.name }
+    }
+
     suspend fun setMtu(mtu: Int) {
         dataStore.edit { it[Keys.MTU] = mtu.coerceIn(1200, 9000) }
     }
