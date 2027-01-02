@@ -49,7 +49,6 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import com.xraypulse.app.R
-import com.xraypulse.app.model.RoutingPreset
 import com.xraypulse.app.model.SplitTunnelMode
 import com.xraypulse.app.ui.components.EditableRangeSliderValue
 import com.xraypulse.app.ui.components.EditableSliderValue
@@ -68,7 +67,6 @@ fun TrafficSettingsScreen(
     onSaveFragment: (Boolean, String, String, String) -> Unit,
     onSaveMux: (Boolean, Int, Int) -> Unit,
     onBypassLanChange: (Boolean) -> Unit,
-    onRoutingPresetChange: (RoutingPreset) -> Unit,
     onMtuChange: (Int) -> Unit,
     onPreferIpv6Change: (Boolean) -> Unit,
     onSaveAutoUpdate: (Boolean, Boolean, Boolean, Int) -> Unit,
@@ -109,7 +107,6 @@ fun TrafficSettingsScreen(
             onSaveFragment = onSaveFragment,
             onSaveMux = onSaveMux,
             onBypassLanChange = onBypassLanChange,
-            onRoutingPresetChange = onRoutingPresetChange,
             onMtuChange = onMtuChange,
             onPreferIpv6Change = onPreferIpv6Change,
             onSaveAutoUpdate = onSaveAutoUpdate,
@@ -127,7 +124,6 @@ fun TrafficSettingsContent(
     onSaveFragment: (Boolean, String, String, String) -> Unit,
     onSaveMux: (Boolean, Int, Int) -> Unit,
     onBypassLanChange: (Boolean) -> Unit,
-    onRoutingPresetChange: (RoutingPreset) -> Unit,
     onMtuChange: (Int) -> Unit,
     onPreferIpv6Change: (Boolean) -> Unit,
     onSaveAutoUpdate: (Boolean, Boolean, Boolean, Int) -> Unit,
@@ -480,43 +476,6 @@ fun TrafficSettingsContent(
                 }
             }
 
-            // 3b. Routing preset: the ready-made presets promised in the README,
-            // including the RU bypass that routes geoip:ru / geosite:category-ru
-            // directly and everything else through the VPN.
-            item(key = "card_routing_preset") {
-                TrafficSectionCard {
-                    Text(
-                        text = stringResource(R.string.label_routing_preset),
-                        style = MaterialTheme.typography.titleMedium
-                    )
-                    val globalLabel = stringResource(R.string.routing_preset_global)
-                    val bypassLanLabel = stringResource(R.string.routing_preset_bypass_lan)
-                    val bypassRuLabel = stringResource(R.string.routing_preset_bypass_ru)
-                    SoftSlidingSelector(
-                        options = listOf(
-                            RoutingPreset.GLOBAL,
-                            RoutingPreset.BYPASS_LAN,
-                            RoutingPreset.BYPASS_RU
-                        ),
-                        selectedOption = settings.routingPreset,
-                        optionLabel = { preset ->
-                            when (preset) {
-                                RoutingPreset.GLOBAL -> globalLabel
-                                RoutingPreset.BYPASS_LAN -> bypassLanLabel
-                                RoutingPreset.BYPASS_RU -> bypassRuLabel
-                                RoutingPreset.CUSTOM -> preset.name
-                            }
-                        },
-                        onSelect = onRoutingPresetChange,
-                        optionTestTag = { preset -> "traffic_routing_preset_${preset.name.lowercase()}" }
-                    )
-                    Text(
-                        text = stringResource(R.string.label_routing_preset_desc),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-            }
 
             // 4. Network Packet Size (MTU) with magnetic detents, vertical tick marks, and keyboard input
             item(key = "card_mtu") {

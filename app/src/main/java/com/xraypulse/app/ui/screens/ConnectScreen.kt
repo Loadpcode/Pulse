@@ -49,6 +49,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.stopScroll
@@ -1095,6 +1096,14 @@ private fun SubscriptionCardWindow(
         null
     }
     val currentOnSubscriptionDragFinished by rememberUpdatedState(onSubscriptionDragFinished)
+    val subscriptionUsedBytes = subscription?.let { it.uploadBytes + it.downloadBytes } ?: 0L
+    val subscriptionTotalBytes = subscription?.totalBytes ?: 0L
+    val hasQuota = subscriptionTotalBytes > 0L
+    val headerProgress = if (hasQuota) {
+        (subscriptionUsedBytes.toFloat() / subscriptionTotalBytes.toFloat()).coerceIn(0f, 1f)
+    } else {
+        0f
+    }
     DisposableEffect(cardDragId, subscriptionDragState) {
         onDispose {
             if (cardDragId != null) subscriptionDragState?.onRowRemoved(cardDragId)
@@ -1124,7 +1133,7 @@ private fun SubscriptionCardWindow(
                 scaleX = 1f + 0.02f * cardDragLift
                 scaleY = 1f + 0.02f * cardDragLift
                 translationY = when {
-                    isCardDragged && subscriptionDragState != null -> subscriptionDragState.dragOffsetY
+                    isCardDragged -> subscriptionDragState!!.dragOffsetY
                     cardNeighborOffset != null -> cardNeighborOffset.value
                     else -> 0f
                 }
@@ -1145,15 +1154,7 @@ private fun SubscriptionCardWindow(
                         .fillMaxWidth()
                         .tvFocusHighlight(cornerRadius = 14.dp, scaleOnFocus = 1.01f)
                         .clip(RoundedCornerShape(14.dp))
-                        .combinedClickable(
-                            onClick = onToggleList,
-                            onLongClick = {
-                                if (subscription != null || displayProfiles.isNotEmpty()) {
-                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                    showCardMenu = true
-                                }
-                            }
-                        ),
+                        .clickable(onClick = onToggleList),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
@@ -1165,6 +1166,15 @@ private fun SubscriptionCardWindow(
                         overflow = if (marqueeEnabled) TextOverflow.Clip else TextOverflow.Ellipsis,
                         modifier = Modifier
                             .weight(1f)
+                            .combinedClickable(
+                                onClick = onToggleList,
+                                onLongClick = {
+                                    if (subscription != null || displayProfiles.isNotEmpty()) {
+                                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                        showCardMenu = true
+                                    }
+                                }
+                            )
                             .then(if (marqueeEnabled) Modifier.basicMarquee(iterations = Int.MAX_VALUE) else Modifier)
                             .testTag("bottom_card_title")
                     )
@@ -1173,13 +1183,10 @@ private fun SubscriptionCardWindow(
                         val sub = subscription
                         val drag = subscriptionDragState
                         var handleRootY by remember { mutableFloatStateOf(0f) }
-                        Icon(
-                            imageVector = AppIcons.ReorderGrip,
-                            contentDescription = stringResource(R.string.action_reorder_card),
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        Box(
                             modifier = Modifier
-                                .size(40.dp)
-                                .clip(RoundedCornerShape(12.dp))
+                                .width(96.dp)
+                                .height(40.dp)
                                 .onGloballyPositioned { handleRootY = it.positionInRoot().y }
                                 .pointerInput(sub.id) {
                                     detectDragGesturesAfterLongPress(
@@ -1215,8 +1222,16 @@ private fun SubscriptionCardWindow(
                                         }
                                     )
                                 }
-                                .testTag("subscription_drag_handle_${sub.id}")
-                        )
+                                .testTag("subscription_drag_handle_${sub.id}"),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            if (hasQuota) {
+                                UsageProgressBar(
+                                    progressFraction = headerProgress,
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+                            }
+                        }
                     }
 
                     val actionBg = MaterialTheme.colorScheme.surfaceContainer
@@ -1405,7 +1420,8 @@ private fun SubscriptionCardWindow(
 
             SubscriptionTrafficUsageSection(
                 subscription = subscription,
-                sessionTrafficBytesFlow = sessionTrafficBytesFlow
+                sessionTrafficBytesFlow = sessionTrafficBytesFlow,
+                showProgressBar = subscription == null
             )
 
             AnimatedVisibility(
@@ -1787,9 +1803,33 @@ private fun SubscriptionCardWindow(
 }
 
 @Composable
+private fun UsageProgressBar(
+    progressFraction: Float,
+    modifier: Modifier = Modifier
+) {
+    val animatedProgressState = animateFloatAsState(
+        targetValue = progressFraction,
+        animationSpec = tween(durationMillis = 500, easing = FastOutSlowInEasing),
+        label = "usage_progress"
+    )
+    LinearProgressIndicator(
+        progress = { animatedProgressState.value },
+        modifier = modifier
+            .height(8.dp)
+            .clip(ProgressTrackShape)
+            .testTag("bottom_usage_progress"),
+        color = MaterialTheme.colorScheme.primary,
+        trackColor = MaterialTheme.colorScheme.surfaceContainer,
+        strokeCap = StrokeCap.Round,
+        drawStopIndicator = {}
+    )
+}
+
+@Composable
 private fun SubscriptionTrafficUsageSection(
     subscription: SubscriptionEntity?,
-    sessionTrafficBytesFlow: StateFlow<Long>
+    sessionTrafficBytesFlow: StateFlow<Long>,
+    showProgressBar: Boolean = true
 ) {
     // Only the local profile card (subscription == null) needs live 1s session byte updates;
     // subscription cards read their static quota values without subscribing to live traffic ticks.
@@ -1805,24 +1845,13 @@ private fun SubscriptionTrafficUsageSection(
     val expireText = remember(subscription?.expireTimestampSec) {
         subscription?.expireTimestampSec?.let { formatExpireDate(it) }.orEmpty()
     }
-    val animatedProgressState = animateFloatAsState(
-        targetValue = progress,
-        animationSpec = tween(durationMillis = 500, easing = FastOutSlowInEasing),
-        label = "usage_progress"
-    )
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        LinearProgressIndicator(
-            progress = { animatedProgressState.value },
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(8.dp)
-                .clip(ProgressTrackShape)
-                .testTag("bottom_usage_progress"),
-            color = MaterialTheme.colorScheme.primary,
-            trackColor = MaterialTheme.colorScheme.surfaceContainer,
-            strokeCap = StrokeCap.Round,
-            drawStopIndicator = {}
-        )
+        if (showProgressBar) {
+            UsageProgressBar(
+                progressFraction = progress,
+                modifier = Modifier.fillMaxWidth()
+            )
+        }
 
         Row(
             modifier = Modifier.fillMaxWidth(),

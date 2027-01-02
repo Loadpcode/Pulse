@@ -5,7 +5,6 @@ import com.xraypulse.app.data.local.RoutingRuleEntity
 import com.xraypulse.app.data.parser.ShareUriParser
 import com.xraypulse.app.data.xray.XrayConfigBuilder
 import com.xraypulse.app.model.AppSettings
-import com.xraypulse.app.model.RoutingPreset
 import com.xraypulse.app.model.RuleAction
 import com.xraypulse.app.model.RuleType
 import com.xraypulse.app.model.SecurityType
@@ -45,7 +44,7 @@ class VpnCoreConfigTests {
 
         val jsonStr = XrayConfigBuilder.buildFullConfig(
             profile = parsed,
-            settings = AppSettings(routingPreset = RoutingPreset.BYPASS_RU, enableMux = true),
+            settings = AppSettings(enableMux = true),
             customRules = listOf(
                 RoutingRuleEntity(type = RuleType.DOMAIN, pattern = "domain:corp.local", action = RuleAction.DIRECT)
             )
@@ -456,8 +455,10 @@ class VpnCoreConfigTests {
         val json = JSONObject(
             XrayConfigBuilder.buildFullConfig(
                 profile = profile,
-                settings = AppSettings(routingPreset = RoutingPreset.BYPASS_RU),
-                customRules = emptyList()
+                settings = AppSettings(),
+                customRules = listOf(
+                    RoutingRuleEntity(type = RuleType.DOMAIN, pattern = "domain:corp.local", action = RuleAction.DIRECT)
+                )
             )
         )
         val rules = json.getJSONObject("routing").getJSONArray("rules")
@@ -465,12 +466,12 @@ class VpnCoreConfigTests {
         val first = rules.getJSONObject(0)
         assertEquals("proxy", first.getString("outboundTag"))
         assertEquals("http", first.getJSONArray("inboundTag").getString(0))
-        // The geosite:ru direct rule must come after the app-internal rule
+        // The custom domain direct rule must come after the app-internal rule
         val directIdx = (1 until rules.length()).indexOfFirst { idx ->
             val r = rules.getJSONObject(idx)
             r.optString("outboundTag") == "direct" && r.optJSONArray("domain") != null
         }
-        assertTrue("expected a domain direct rule after the http-inbound rule", directIdx > 0)
+        assertTrue("expected a domain direct rule after the http-inbound rule", directIdx >= 0)
     }
 
     @Test
@@ -628,7 +629,7 @@ class VpnCoreConfigTests {
         )!!
         val config = XrayConfigBuilder.buildFullConfig(
             profile = profile,
-            settings = AppSettings(routingPreset = RoutingPreset.GLOBAL, bypassLan = true),
+            settings = AppSettings(bypassLan = true),
             customRules = emptyList()
         )
         assertFalse("geoip:private must not be emitted", config.contains("geoip:private"))
@@ -654,7 +655,7 @@ class VpnCoreConfigTests {
         val routing = JSONObject(
             XrayConfigBuilder.buildFullConfig(
                 profile = profile,
-                settings = AppSettings(routingPreset = RoutingPreset.GLOBAL, bypassLan = false),
+                settings = AppSettings(bypassLan = false),
                 customRules = listOf(
                     RoutingRuleEntity(type = RuleType.DOMAIN, pattern = "domain:corp.local", action = RuleAction.DIRECT)
                 )
@@ -668,24 +669,13 @@ class VpnCoreConfigTests {
         val profile = ShareUriParser.parseSingle(
             "vless://11111111-2222-3333-4444-555555555555@ds2.example.com:443?security=tls#DS2"
         )!!
-        // geoip:ru in the BYPASS_RU preset is an IP rule
+        // a custom IP/CIDR rule forces IPIfNonMatch
         assertEquals(
             "IPIfNonMatch",
             JSONObject(
                 XrayConfigBuilder.buildFullConfig(
                     profile = profile,
-                    settings = AppSettings(routingPreset = RoutingPreset.BYPASS_RU, bypassLan = false),
-                    customRules = emptyList()
-                )
-            ).getJSONObject("routing").getString("domainStrategy")
-        )
-        // a custom IP/CIDR rule also forces IPIfNonMatch
-        assertEquals(
-            "IPIfNonMatch",
-            JSONObject(
-                XrayConfigBuilder.buildFullConfig(
-                    profile = profile,
-                    settings = AppSettings(routingPreset = RoutingPreset.GLOBAL, bypassLan = false),
+                    settings = AppSettings(bypassLan = false),
                     customRules = listOf(
                         RoutingRuleEntity(type = RuleType.IP_CIDR, pattern = "10.0.0.0/8", action = RuleAction.DIRECT)
                     )
@@ -698,7 +688,7 @@ class VpnCoreConfigTests {
             JSONObject(
                 XrayConfigBuilder.buildFullConfig(
                     profile = profile,
-                    settings = AppSettings(routingPreset = RoutingPreset.GLOBAL, bypassLan = true),
+                    settings = AppSettings(bypassLan = true),
                     customRules = emptyList()
                 )
             ).getJSONObject("routing").getString("domainStrategy")

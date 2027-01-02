@@ -9,7 +9,6 @@ import com.xraypulse.app.data.local.ServerProfileEntity
 import com.xraypulse.app.data.local.SubscriptionEntity
 import com.xraypulse.app.data.work.SubscriptionSyncScheduler
 import com.xraypulse.app.data.xray.XrayConfigBuilder
-import com.xraypulse.app.model.RoutingPreset
 import com.xraypulse.app.model.AppLanguage
 import com.xraypulse.app.model.AppSettings
 import com.xraypulse.app.model.AppThemeMode
@@ -486,9 +485,6 @@ class SettingsViewModel(private val container: AppContainer) : ViewModel() {
         viewModelScope.launch { container.settingsRepository.setBypassLan(bypass) }
     }
 
-    fun setRoutingPreset(preset: RoutingPreset) {
-        viewModelScope.launch { container.settingsRepository.setRoutingPreset(preset) }
-    }
 
     fun setMtu(mtu: Int) {
         viewModelScope.launch { container.settingsRepository.setMtu(mtu) }

@@ -13,7 +13,6 @@ import com.xraypulse.app.data.local.SubscriptionDao
 import com.xraypulse.app.data.local.SubscriptionEntity
 import com.xraypulse.app.data.parser.ShareUriParser
 import com.xraypulse.app.data.xray.XrayConfigBuilder
-import com.xraypulse.app.model.RoutingPreset
 import com.xraypulse.app.model.AppLanguage
 import com.xraypulse.app.model.VpnStatus
 import com.xraypulse.app.model.AppSettings
@@ -643,7 +642,6 @@ class SettingsRepository(private val dataStore: SettingsDataStore) {
     suspend fun setAppLanguage(language: AppLanguage) = dataStore.setAppLanguage(language)
     suspend fun setMarqueeEnabled(enabled: Boolean) = dataStore.setMarqueeEnabled(enabled)
     suspend fun setBypassLan(bypass: Boolean) = dataStore.setBypassLan(bypass)
-    suspend fun setRoutingPreset(preset: RoutingPreset) = dataStore.setRoutingPreset(preset)
     suspend fun setMtu(mtu: Int) = dataStore.setMtu(mtu)
     suspend fun setEnableIpv6(enabled: Boolean) = dataStore.setEnableIpv6(enabled)
     suspend fun setVerboseLogging(enabled: Boolean) = dataStore.setVerboseLogging(enabled)

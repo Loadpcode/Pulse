@@ -31,12 +31,6 @@ jobs:
         with:
           gradle-version: '9.3.1'
 
-      # Geo assets (geoip/geosite + geo.sha256 manifest) are downloaded,
-      # verified and trimmed by the downloadGeoAssets Gradle task, so local
-      # builds get them too. The assemble tasks trigger it via mergeAssets.
-      - name: Download geoip/geosite databases (Gradle task)
-        run: gradle --no-configuration-cache downloadGeoAssets
-
       - name: Restore debug keystore
         uses: actions/cache@v4
         with:

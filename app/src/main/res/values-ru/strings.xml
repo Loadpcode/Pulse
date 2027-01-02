@@ -17,13 +17,7 @@
     <string name="hint_manual_link_input">vless://, vmess://, trojan://, hy2://, https://…</string>
     <string name="action_refresh">Обновить</string>
     <string name="action_toggle_list">Скрыть или показать список</string>
-    <string name="action_reorder_card">Удерживайте и тяните, чтобы переместить</string>
     <string name="hint_applies_after_reconnect">Эти настройки вступят в силу после отключения и повторного подключения.</string>
-    <string name="label_routing_preset">Пресет маршрутизации</string>
-    <string name="routing_preset_global">Всё через VPN</string>
-    <string name="routing_preset_bypass_lan">Обход локальной сети</string>
-    <string name="routing_preset_bypass_ru">Обход российских адресов</string>
-    <string name="label_routing_preset_desc">«Обход российских адресов»: российские сайты и IP идут напрямую, остальное — через VPN.</string>
     <string name="dialog_import_multiple_desc">Будет добавлено серверов: %1$d</string>
     <string name="label_kill_switch">Kill switch</string>
     <string name="label_kill_switch_desc">Включите системную опцию «Блокировать соединения без VPN», чтобы трафик не утёк при падении туннеля. Нажмите, чтобы открыть настройки VPN.</string>
@@ -65,7 +59,6 @@
     <string name="msg_sub_added">Подписка обновлена (серверов: %1$d)</string>
     <string name="msg_sub_error">Ошибка обновления подписки: %1$s</string>
     <string name="action_cancel">Отмена</string>
-    <string name="action_delete_server">Удалить сервер</string>
     <string name="delete_server_title">Удаление сервера</string>
     <string name="delete_server_text">Удалить сервер «%1$s» из списка? Действие нельзя отменить.</string>
     <string name="delete_servers_title">Удаление серверов</string>
@@ -89,8 +82,6 @@
     <string name="theme_dark">Тёмная</string>
     <string name="theme_system">Системная</string>
     <string name="theme_light">Светлая</string>
-    <string name="label_dynamic_color">Динамические цвета Material You</string>
-    <string name="label_dynamic_color_desc">Использовать палитру обоев Material 3 на Android 12+</string>
     <string name="label_enable_mux">Мультиплексирование (Mux)</string>
     <string name="label_enable_mux_desc">Объединять TCP-потоки (авто-пропуск для Vision/Hysteria2)</string>
     <string name="label_enable_fragment">Фрагментация TLS</string>

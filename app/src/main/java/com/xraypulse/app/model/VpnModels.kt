@@ -26,13 +26,6 @@ enum class SecurityType(val value: String, val displayName: String) {
     REALITY("reality", "Reality")
 }
 
-enum class RoutingPreset {
-    GLOBAL,
-    BYPASS_LAN,
-    BYPASS_RU,
-    CUSTOM
-}
-
 enum class SplitTunnelMode {
     DISABLED,
     BYPASS_SELECTED,
@@ -193,7 +186,6 @@ enum class VpnStatus {
 data class AppSettings(
     val selectedProfileId: Long? = null,
     val lastConnectedProfileId: Long? = null,
-    val routingPreset: RoutingPreset = RoutingPreset.BYPASS_LAN,
     val splitTunnelMode: SplitTunnelMode = SplitTunnelMode.DISABLED,
     val splitTunnelPackages: Set<String> = emptySet(),
     val primaryDns: String = "1.1.1.1",

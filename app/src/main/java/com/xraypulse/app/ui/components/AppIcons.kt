@@ -126,13 +126,6 @@ object AppIcons {
         )
     }
 
-    val ReorderGrip: ImageVector by lazy {
-        icon(
-            "ReorderGrip",
-            "M4,5h16v2H4V5zM4,11h16v2H4V11zM4,17h16v2H4V17z"
-        )
-    }
-
     private fun icon(name: String, pathData: String): ImageVector =
         ImageVector.Builder(
             name = name,

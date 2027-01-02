@@ -177,7 +177,18 @@ fun <T> SoftSlidingSelector(
     var suppressNextTapPulse by remember { mutableStateOf(false) }
     var lastSelectedIdx by remember { mutableIntStateOf(selectedIndex) }
 
-    val targetPos = if (isDragging) dragPosition else selectedIndex.toFloat()
+    // The parent state arrives asynchronously (e.g. through DataStore), so
+    // animating toward the prop directly would first pull the pill toward the
+    // previous option and only then correct it. Track an optimistic local
+    // target instead and re-sync whenever the prop actually changes.
+    var animTargetIndex by remember { mutableIntStateOf(selectedIndex) }
+    var lastPropSelectedIndex by remember { mutableIntStateOf(selectedIndex) }
+    if (selectedIndex != lastPropSelectedIndex) {
+        lastPropSelectedIndex = selectedIndex
+        animTargetIndex = selectedIndex
+    }
+
+    val targetPos = if (isDragging) dragPosition else animTargetIndex.toFloat()
     val animatedPosState = animateFloatAsState(
         targetValue = targetPos,
         animationSpec = if (isDragging) {
@@ -266,6 +277,7 @@ fun <T> SoftSlidingSelector(
                         Key.DirectionLeft -> {
                             val nextIdx = (latestSelectedIndex - 1).coerceAtLeast(0)
                             if (nextIdx != latestSelectedIndex) {
+                                animTargetIndex = nextIdx
                                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                 latestOnSelect(options[nextIdx])
                             }
@@ -274,6 +286,7 @@ fun <T> SoftSlidingSelector(
                         Key.DirectionRight -> {
                             val nextIdx = (latestSelectedIndex + 1).coerceAtMost(options.lastIndex)
                             if (nextIdx != latestSelectedIndex) {
+                                animTargetIndex = nextIdx
                                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                 latestOnSelect(options[nextIdx])
                             }
@@ -369,6 +382,7 @@ fun <T> SoftSlidingSelector(
                             .toInt()
                             .coerceIn(0, options.lastIndex)
                         if (idx != latestSelectedIndex) {
+                            animTargetIndex = idx
                             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                             latestOnSelect(options[idx])
                         }
@@ -393,6 +407,7 @@ fun <T> SoftSlidingSelector(
                         },
                         onDragEnd = {
                             val snapped = dragPosition.roundToInt().coerceIn(0, options.lastIndex)
+                            animTargetIndex = snapped
                             suppressNextTapPulse = snapped != latestSelectedIndex
                             isDragging = false
                             if (snapped != latestSelectedIndex) {
@@ -492,8 +507,18 @@ fun SoftValueSlider(
     // no magnet-boundary ping-pong). Magnet snapping applies to the emitted value only.
     var dragRawFraction by remember { mutableFloatStateOf(clamped) }
 
+    // Optimistic local target: the prop fraction arrives asynchronously (e.g.
+    // through DataStore), so animating toward it directly on release would move
+    // the thumb toward the previous value first and only then settle.
+    var committedFraction by remember { mutableFloatStateOf(clamped) }
+    var lastPropFraction by remember { mutableFloatStateOf(clamped) }
+    if (clamped != lastPropFraction) {
+        lastPropFraction = clamped
+        committedFraction = clamped
+    }
+
     val animatedFractionState = animateFloatAsState(
-        targetValue = if (isDragging) dragRawFraction else clamped,
+        targetValue = if (isDragging) dragRawFraction else committedFraction,
         animationSpec = if (isDragging) {
             snap()
         } else {
@@ -528,7 +553,6 @@ fun SoftValueSlider(
     val trackBorderColor = MaterialTheme.colorScheme.outline.copy(alpha = 0.22f)
     val activeTrackColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.78f)
 
-    val latestFraction by rememberUpdatedState(clamped)
     val latestOnChange by rememberUpdatedState(onFractionChange)
     val latestOnFinished by rememberUpdatedState(onFractionChangeFinished)
     val latestMagnets by rememberUpdatedState(magnetFractions)
@@ -539,6 +563,7 @@ fun SoftValueSlider(
             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
         }
         lastSnappedMagnet = hitAnchor
+        committedFraction = snapped
         latestOnChange(snapped)
     }
 
@@ -577,13 +602,13 @@ fun SoftValueSlider(
                     if (event.type == KeyEventType.KeyDown) {
                         when (event.key) {
                             Key.DirectionLeft -> {
-                                val next = (latestFraction - 0.04f).coerceIn(0f, 1f)
+                                val next = (committedFraction - 0.04f).coerceIn(0f, 1f)
                                 emitWithMagnet(next)
                                 latestOnFinished?.invoke()
                                 true
                             }
                             Key.DirectionRight -> {
-                                val next = (latestFraction + 0.04f).coerceIn(0f, 1f)
+                                val next = (committedFraction + 0.04f).coerceIn(0f, 1f)
                                 emitWithMagnet(next)
                                 latestOnFinished?.invoke()
                                 true
@@ -890,13 +915,29 @@ fun SoftRangeSlider(
     var dragRawStart by remember { mutableFloatStateOf(clampedStart) }
     var dragRawEnd by remember { mutableFloatStateOf(clampedEnd) }
 
+    // Optimistic local values: the props arrive asynchronously (e.g. through
+    // DataStore), so animating toward them directly on release would move the
+    // thumbs toward the previous values first and only then settle.
+    var localStart by remember { mutableFloatStateOf(clampedStart) }
+    var localEnd by remember { mutableFloatStateOf(clampedEnd) }
+    var lastPropStart by remember { mutableFloatStateOf(clampedStart) }
+    var lastPropEnd by remember { mutableFloatStateOf(clampedEnd) }
+    if (clampedStart != lastPropStart) {
+        lastPropStart = clampedStart
+        localStart = clampedStart
+    }
+    if (clampedEnd != lastPropEnd) {
+        lastPropEnd = clampedEnd
+        localEnd = clampedEnd
+    }
+
     val animStartState = animateFloatAsState(
-        targetValue = if (activeThumb == 1) dragRawStart else clampedStart,
+        targetValue = if (activeThumb == 1) dragRawStart else localStart,
         animationSpec = if (activeThumb == 1) snap() else tween(200),
         label = "range_start"
     )
     val animEndState = animateFloatAsState(
-        targetValue = if (activeThumb == 2) dragRawEnd else clampedEnd,
+        targetValue = if (activeThumb == 2) dragRawEnd else localEnd,
         animationSpec = if (activeThumb == 2) snap() else tween(200),
         label = "range_end"
     )
@@ -923,14 +964,7 @@ fun SoftRangeSlider(
         label = "end_thumb"
     )
 
-    var localStart by remember { mutableFloatStateOf(clampedStart) }
-    var localEnd by remember { mutableFloatStateOf(clampedEnd) }
-    if (activeThumb == 0) {
-        localStart = clampedStart
-        localEnd = clampedEnd
-    }
-
-    val thumbSizeDp = 24.dp
+val thumbSizeDp = 24.dp
     val thumbSizePx = with(density) { thumbSizeDp.toPx() }
     val trackHeightPx = with(density) { 12.dp.toPx() }
     val borderStrokePx = with(density) { 1.dp.toPx() }
@@ -980,18 +1014,20 @@ fun SoftRangeSlider(
                     if (event.type == KeyEventType.KeyDown) {
                         when (event.key) {
                             Key.DirectionLeft -> {
-                                val nextEnd = (latestEnd - 0.04f).coerceIn(latestStart, 1f)
+                                val nextEnd = (localEnd - 0.04f).coerceIn(localStart, 1f)
                                 val (snapped, hit) = snapFractionToMagnet(nextEnd, latestMagnets, magnetRadius)
+                                localEnd = snapped.coerceAtLeast(localStart)
                                 if (hit != null) haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                latestOnRangeChange(latestStart, snapped.coerceAtLeast(latestStart))
+                                latestOnRangeChange(localStart, localEnd)
                                 latestOnRangeFinished?.invoke()
                                 true
                             }
                             Key.DirectionRight -> {
-                                val nextEnd = (latestEnd + 0.04f).coerceIn(latestStart, 1f)
+                                val nextEnd = (localEnd + 0.04f).coerceIn(localStart, 1f)
                                 val (snapped, hit) = snapFractionToMagnet(nextEnd, latestMagnets, magnetRadius)
+                                localEnd = snapped.coerceAtLeast(localStart)
                                 if (hit != null) haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                latestOnRangeChange(latestStart, snapped.coerceAtLeast(latestStart))
+                                latestOnRangeChange(localStart, localEnd)
                                 latestOnRangeFinished?.invoke()
                                 true
                             }
@@ -1107,14 +1143,16 @@ fun SoftRangeSlider(
                             if (hitAnchor != null) {
                                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                             }
-                            val s = latestStart
-                            val e = latestEnd
+                            val s = localStart
+                            val e = localEnd
                             val distStart = abs(snapped - s)
                             val distEnd = abs(snapped - e)
                             if (distStart <= distEnd) {
-                                latestOnRangeChange(snapped.coerceAtMost(e), e)
+                                localStart = snapped.coerceAtMost(e)
+                                latestOnRangeChange(localStart, e)
                             } else {
-                                latestOnRangeChange(s, snapped.coerceAtLeast(s))
+                                localEnd = snapped.coerceAtLeast(s)
+                                latestOnRangeChange(s, localEnd)
                             }
                             latestOnRangeFinished?.invoke()
                         }
