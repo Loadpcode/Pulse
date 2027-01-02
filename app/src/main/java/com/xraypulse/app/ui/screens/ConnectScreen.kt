@@ -49,7 +49,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.stopScroll
@@ -1096,13 +1095,56 @@ private fun SubscriptionCardWindow(
         null
     }
     val currentOnSubscriptionDragFinished by rememberUpdatedState(onSubscriptionDragFinished)
-    val subscriptionUsedBytes = subscription?.let { it.uploadBytes + it.downloadBytes } ?: 0L
-    val subscriptionTotalBytes = subscription?.totalBytes ?: 0L
-    val hasQuota = subscriptionTotalBytes > 0L
-    val headerProgress = if (hasQuota) {
-        (subscriptionUsedBytes.toFloat() / subscriptionTotalBytes.toFloat()).coerceIn(0f, 1f)
+
+    // The usage progress bar doubles as the subscription drag handle. Dragging
+    // a card whose server list is expanded first collapses it, so the reorder
+    // happens on the compact card.
+    val currentIsListExpanded by rememberUpdatedState(isListExpanded)
+    val currentToggleList by rememberUpdatedState(onToggleList)
+    var usageBarRootY by remember { mutableFloatStateOf(0f) }
+    val subscriptionDragModifier = if (subscription != null && subscriptionDragState != null) {
+        val sub = subscription
+        val drag = subscriptionDragState
+        Modifier
+            .onGloballyPositioned { usageBarRootY = it.positionInRoot().y }
+            .pointerInput(sub.id) {
+                detectDragGesturesAfterLongPress(
+                    onDragStart = {
+                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                        if (currentIsListExpanded) currentToggleList()
+                        subscriptionPointerRootY?.floatValue = usageBarRootY
+                        drag.onDragStart(sub.id)
+                    },
+                    onDrag = { change, dragAmount ->
+                        if (drag.draggedId != sub.id) {
+                            return@detectDragGesturesAfterLongPress
+                        }
+                        change.consume()
+                        val previousTarget = drag.targetIndex
+                        drag.onDrag(dragAmount.y)
+                        subscriptionPointerRootY?.floatValue =
+                            usageBarRootY + change.position.y
+                        if (drag.targetIndex != previousTarget) {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        }
+                    },
+                    onDragEnd = {
+                        if (drag.draggedId == sub.id) {
+                            val newOrderIds = drag.pendingOrderIds()
+                            drag.beginDrop()
+                            currentOnSubscriptionDragFinished(newOrderIds)
+                        }
+                    },
+                    onDragCancel = {
+                        if (drag.draggedId == sub.id) {
+                            drag.onDragCancel()
+                        }
+                    }
+                )
+            }
+            .testTag("subscription_drag_handle_${sub.id}")
     } else {
-        0f
+        Modifier
     }
     DisposableEffect(cardDragId, subscriptionDragState) {
         onDispose {
@@ -1178,61 +1220,6 @@ private fun SubscriptionCardWindow(
                             .then(if (marqueeEnabled) Modifier.basicMarquee(iterations = Int.MAX_VALUE) else Modifier)
                             .testTag("bottom_card_title")
                     )
-
-                    if (subscription != null && subscriptionDragState != null) {
-                        val sub = subscription
-                        val drag = subscriptionDragState
-                        var handleRootY by remember { mutableFloatStateOf(0f) }
-                        Box(
-                            modifier = Modifier
-                                .width(96.dp)
-                                .height(40.dp)
-                                .onGloballyPositioned { handleRootY = it.positionInRoot().y }
-                                .pointerInput(sub.id) {
-                                    detectDragGesturesAfterLongPress(
-                                        onDragStart = {
-                                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                            subscriptionPointerRootY?.floatValue = handleRootY
-                                            drag.onDragStart(sub.id)
-                                        },
-                                        onDrag = { change, dragAmount ->
-                                            if (drag.draggedId != sub.id) {
-                                                return@detectDragGesturesAfterLongPress
-                                            }
-                                            change.consume()
-                                            val previousTarget = drag.targetIndex
-                                            drag.onDrag(dragAmount.y)
-                                            subscriptionPointerRootY?.floatValue =
-                                                handleRootY + change.position.y
-                                            if (drag.targetIndex != previousTarget) {
-                                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                            }
-                                        },
-                                        onDragEnd = {
-                                            if (drag.draggedId == sub.id) {
-                                                val newOrderIds = drag.pendingOrderIds()
-                                                drag.beginDrop()
-                                                currentOnSubscriptionDragFinished(newOrderIds)
-                                            }
-                                        },
-                                        onDragCancel = {
-                                            if (drag.draggedId == sub.id) {
-                                                drag.onDragCancel()
-                                            }
-                                        }
-                                    )
-                                }
-                                .testTag("subscription_drag_handle_${sub.id}"),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            if (hasQuota) {
-                                UsageProgressBar(
-                                    progressFraction = headerProgress,
-                                    modifier = Modifier.fillMaxWidth()
-                                )
-                            }
-                        }
-                    }
 
                     val actionBg = MaterialTheme.colorScheme.surfaceContainer
 
@@ -1421,7 +1408,7 @@ private fun SubscriptionCardWindow(
             SubscriptionTrafficUsageSection(
                 subscription = subscription,
                 sessionTrafficBytesFlow = sessionTrafficBytesFlow,
-                showProgressBar = subscription == null
+                dragModifier = subscriptionDragModifier
             )
 
             AnimatedVisibility(
@@ -1829,7 +1816,7 @@ private fun UsageProgressBar(
 private fun SubscriptionTrafficUsageSection(
     subscription: SubscriptionEntity?,
     sessionTrafficBytesFlow: StateFlow<Long>,
-    showProgressBar: Boolean = true
+    dragModifier: Modifier = Modifier
 ) {
     // Only the local profile card (subscription == null) needs live 1s session byte updates;
     // subscription cards read their static quota values without subscribing to live traffic ticks.
@@ -1845,13 +1832,14 @@ private fun SubscriptionTrafficUsageSection(
     val expireText = remember(subscription?.expireTimestampSec) {
         subscription?.expireTimestampSec?.let { formatExpireDate(it) }.orEmpty()
     }
-    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        if (showProgressBar) {
-            UsageProgressBar(
-                progressFraction = progress,
-                modifier = Modifier.fillMaxWidth()
-            )
-        }
+    Column(
+        modifier = dragModifier,
+        verticalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        UsageProgressBar(
+            progressFraction = progress,
+            modifier = Modifier.fillMaxWidth()
+        )
 
         Row(
             modifier = Modifier.fillMaxWidth(),
