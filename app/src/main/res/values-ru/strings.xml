@@ -17,7 +17,6 @@
     <string name="hint_manual_link_input">vless://, vmess://, trojan://, hy2://, https://…</string>
     <string name="action_refresh">Обновить</string>
     <string name="action_toggle_list">Скрыть или показать список</string>
-    <string name="action_reorder_card">Удерживайте и тяните, чтобы переместить</string>
     <string name="hint_applies_after_reconnect">Эти настройки вступят в силу после отключения и повторного подключения.</string>
     <string name="label_routing_preset">Пресет маршрутизации</string>
     <string name="routing_preset_global">Всё через VPN</string>
