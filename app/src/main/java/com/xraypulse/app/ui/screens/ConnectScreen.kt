@@ -83,6 +83,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.MutableFloatState
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.derivedStateOf
@@ -163,8 +164,8 @@ private val SubscriptionCardShape = RoundedCornerShape(28.dp)
 private val ActionTileShape = RoundedCornerShape(12.dp)
 private val ServerRowShape = RoundedCornerShape(16.dp)
 private val ProgressTrackShape = RoundedCornerShape(6.dp)
-private val DialogCornerShape = RoundedCornerShape(24.dp)
-private val DialogInputShape = RoundedCornerShape(14.dp)
+internal val DialogCornerShape = RoundedCornerShape(24.dp)
+internal val DialogInputShape = RoundedCornerShape(14.dp)
 private val StatusPillShape = RoundedCornerShape(18.dp)
 
 @Composable
@@ -210,6 +211,7 @@ fun ConnectScreen(
     onToggleConnection: () -> Unit,
     onSelectProfile: (Long) -> Unit,
     onReorderProfiles: (List<Long>) -> Unit = {},
+    onReorderSubscriptions: (List<Long>) -> Unit = {},
     onRefreshSubscription: (Long?) -> Unit,
     onRenameSubscription: (Long, String) -> Unit,
     onDeleteProfiles: (List<ServerProfileEntity>) -> Unit = {},
@@ -237,6 +239,32 @@ fun ConnectScreen(
     var isDraggingServer by remember { mutableStateOf(false) }
     val expandedCardIds = remember { mutableStateMapOf<Long, Boolean>() }
 
+    val scope = rememberCoroutineScope()
+    val subDensity = LocalDensity.current
+    val subSpacingPx = remember(subDensity) { with(subDensity) { 16.dp.toPx() } }
+    val subDefaultHeightPx = remember(subDensity) { with(subDensity) { 120.dp.toPx() } }
+    val subBoundaryOvershootPx = remember(subDensity) { with(subDensity) { 24.dp.toPx() } }
+    val subPointerRootY = remember { mutableFloatStateOf(0f) }
+    val mainListTopPx = remember { mutableFloatStateOf(0f) }
+    val mainListHeightPx = remember { mutableFloatStateOf(0f) }
+    val currentOnReorderSubscriptions by rememberUpdatedState(onReorderSubscriptions)
+
+    // Перетасывание карточек подписок в главном списке: та же модель, что у
+    // серверов внутри карточки — порядок в композиции не меняется до отпускания.
+    val subDragState = remember {
+        DragReorderState<SubscriptionEntity>(
+            scope = scope,
+            spacingPx = subSpacingPx,
+            defaultRowHeightPx = subDefaultHeightPx,
+            boundaryOvershootPx = subBoundaryOvershootPx,
+            idOf = { it.id }
+        )
+    }
+    LaunchedEffect(uiState.subscriptions) {
+        subDragState.onSourceItemsChanged(uiState.subscriptions)
+    }
+    val displaySubscriptions = subDragState.order
+
     val heroFocusRequester = remember { FocusRequester() }
     LaunchedEffect(adaptive.isTv) {
         if (adaptive.isTv) {
@@ -249,6 +277,34 @@ fun ConnectScreen(
     // stopped a main-list fling and taken over the gesture (see the pointer
     // input on the inner list container in SubscriptionCardWindow).
     val mainListScrollSuppressed = remember { mutableStateOf(false) }
+
+    // Автопрокрутка главного списка у краёв, пока таскается карточка подписки.
+    LaunchedEffect(subDragState.draggedId) {
+        if (subDragState.draggedId == null) return@LaunchedEffect
+        val autoScrollEdgePx = with(subDensity) { 48.dp.toPx() }
+        val autoScrollSpeedPx = with(subDensity) { 300.dp.toPx() }
+        var lastFrame = withFrameNanos { it }
+        while (true) {
+            val frame = withFrameNanos { it }
+            val dt = (frame - lastFrame) / 1_000_000_000f
+            lastFrame = frame
+            val pointerY = subPointerRootY.floatValue
+            val windowTop = mainListTopPx.floatValue
+            val windowBottom = windowTop + mainListHeightPx.floatValue
+            val speed = when {
+                pointerY - windowTop < autoScrollEdgePx ->
+                    -autoScrollSpeedPx * (1f - ((pointerY - windowTop) / autoScrollEdgePx).coerceIn(0f, 1f))
+                windowBottom - pointerY < autoScrollEdgePx ->
+                    autoScrollSpeedPx * (1f - ((windowBottom - pointerY) / autoScrollEdgePx).coerceIn(0f, 1f))
+                else -> 0f
+            }
+            if (speed != 0f && dt > 0f) {
+                val consumed = listState.dispatchRawDelta(speed * dt)
+                if (consumed != 0f) subDragState.onScrolled(consumed)
+            }
+        }
+    }
+
     val smoothFlingBehavior = rememberSmoothFlingBehavior()
     val density = LocalDensity.current
     val squareBottomFromItemTopPx = remember(density) { with(density) { 198.dp.toPx() } }
@@ -563,16 +619,20 @@ fun ConnectScreen(
                     LazyColumn(
                         state = listState,
                         flingBehavior = smoothFlingBehavior,
-                        userScrollEnabled = !isDraggingServer && !mainListScrollSuppressed.value,
+                        userScrollEnabled = !isDraggingServer && !subDragState.isDragging && !mainListScrollSuppressed.value,
                         modifier = Modifier
                             .weight(0.58f)
-                            .fillMaxHeight(),
+                            .fillMaxHeight()
+                            .onGloballyPositioned {
+                                mainListTopPx.floatValue = it.positionInRoot().y
+                                mainListHeightPx.floatValue = it.size.height.toFloat()
+                            },
                         contentPadding = PaddingValues(top = 8.dp, bottom = 24.dp),
                         verticalArrangement = Arrangement.spacedBy(16.dp),
                         horizontalAlignment = Alignment.CenterHorizontally
                     ) {
                         items(
-                            items = uiState.subscriptions,
+                            items = displaySubscriptions,
                             key = { "sub_${it.id}" },
                             contentType = { "subscription_card" }
                         ) { sub ->
@@ -600,6 +660,16 @@ fun ConnectScreen(
                                 onShareProfile = onShareProfile,
                                 onShareSubscription = { onShareSubscription(sub) },
                                 onShareServers = { onShareServers(subProfiles) },
+                                subscriptionDragState = subDragState,
+                                subscriptionPointerRootY = subPointerRootY,
+                                onSubscriptionDragFinished = { newOrderIds ->
+                                    val oldOrderIds = uiState.subscriptions.map { it.id }
+                                    if (newOrderIds != null && newOrderIds.size > 1 &&
+                                        newOrderIds != oldOrderIds
+                                    ) {
+                                        currentOnReorderSubscriptions(newOrderIds)
+                                    }
+                                },
                                 mainListState = listState,
                                 mainScrollSuppressed = mainListScrollSuppressed,
                                 modifier = Modifier.animateItem(
@@ -635,6 +705,16 @@ fun ConnectScreen(
                                     onShareProfile = onShareProfile,
                                     onShareSubscription = {},
                                     onShareServers = { onShareServers(localProfiles) },
+                                    subscriptionDragState = subDragState,
+                                    subscriptionPointerRootY = subPointerRootY,
+                                    onSubscriptionDragFinished = { newOrderIds ->
+                                        val oldOrderIds = uiState.subscriptions.map { it.id }
+                                        if (newOrderIds != null && newOrderIds.size > 1 &&
+                                            newOrderIds != oldOrderIds
+                                        ) {
+                                            currentOnReorderSubscriptions(newOrderIds)
+                                        }
+                                    },
                                     mainListState = listState,
                                     mainScrollSuppressed = mainListScrollSuppressed,
                                     modifier = Modifier.animateItem(
@@ -652,11 +732,15 @@ fun ConnectScreen(
                 LazyColumn(
                     state = listState,
                     flingBehavior = smoothFlingBehavior,
-                    userScrollEnabled = !isDraggingServer && !mainListScrollSuppressed.value,
+                    userScrollEnabled = !isDraggingServer && !subDragState.isDragging && !mainListScrollSuppressed.value,
                     modifier = Modifier
                         .widthIn(max = 640.dp)
                         .fillMaxSize()
-                        .align(Alignment.TopCenter),
+                        .align(Alignment.TopCenter)
+                        .onGloballyPositioned {
+                            mainListTopPx.floatValue = it.positionInRoot().y
+                            mainListHeightPx.floatValue = it.size.height.toFloat()
+                        },
                     contentPadding = PaddingValues(top = 12.dp, bottom = 92.dp),
                     verticalArrangement = Arrangement.spacedBy(16.dp),
                     horizontalAlignment = Alignment.CenterHorizontally
@@ -702,7 +786,7 @@ fun ConnectScreen(
                     }
 
                     items(
-                        items = uiState.subscriptions,
+                        items = displaySubscriptions,
                         key = { "sub_${it.id}" },
                         contentType = { "subscription_card" }
                     ) { sub ->
@@ -730,6 +814,16 @@ fun ConnectScreen(
                             onShareProfile = onShareProfile,
                             onShareSubscription = { onShareSubscription(sub) },
                             onShareServers = { onShareServers(subProfiles) },
+                            subscriptionDragState = subDragState,
+                            subscriptionPointerRootY = subPointerRootY,
+                            onSubscriptionDragFinished = { newOrderIds ->
+                                val oldOrderIds = uiState.subscriptions.map { it.id }
+                                if (newOrderIds != null && newOrderIds.size > 1 &&
+                                    newOrderIds != oldOrderIds
+                                ) {
+                                    currentOnReorderSubscriptions(newOrderIds)
+                                }
+                            },
                             mainListState = listState,
                             mainScrollSuppressed = mainListScrollSuppressed,
                             modifier = Modifier.animateItem(
@@ -765,6 +859,16 @@ fun ConnectScreen(
                                 onShareProfile = onShareProfile,
                                 onShareSubscription = {},
                                 onShareServers = { onShareServers(localProfiles) },
+                                subscriptionDragState = subDragState,
+                                subscriptionPointerRootY = subPointerRootY,
+                                onSubscriptionDragFinished = { newOrderIds ->
+                                    val oldOrderIds = uiState.subscriptions.map { it.id }
+                                    if (newOrderIds != null && newOrderIds.size > 1 &&
+                                        newOrderIds != oldOrderIds
+                                    ) {
+                                        currentOnReorderSubscriptions(newOrderIds)
+                                    }
+                                },
                                 mainListState = listState,
                                 mainScrollSuppressed = mainListScrollSuppressed,
                                 modifier = Modifier.animateItem(
@@ -927,6 +1031,9 @@ private fun SubscriptionCardWindow(
     onShareServers: () -> Unit,
     mainListState: LazyListState,
     mainScrollSuppressed: MutableState<Boolean>,
+    subscriptionDragState: DragReorderState<SubscriptionEntity>? = null,
+    subscriptionPointerRootY: MutableFloatState? = null,
+    onSubscriptionDragFinished: (List<Long>?) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val haptic = LocalHapticFeedback.current
@@ -952,11 +1059,12 @@ private fun SubscriptionCardWindow(
             spacingPx = spacingPx,
             defaultRowHeightPx = defaultRowHeightPx,
             boundaryOvershootPx = boundaryOvershootPx,
+            idOf = { it.id },
             onDraggingChanged = { currentOnDraggingChange(it) }
         ).also { it.order = profiles }
     }
     LaunchedEffect(profiles) {
-        dragState.onSourceProfilesChanged(profiles)
+        dragState.onSourceItemsChanged(profiles)
     }
     val displayProfiles = dragState.order
 
@@ -977,6 +1085,30 @@ private fun SubscriptionCardWindow(
         label = "chevron_rotation"
     )
 
+    // Перетасывание самой карточки (только для подписок; локальная карточка
+    // закреплена в конце списка и не таскается).
+    val cardDragId = subscription?.id
+    val isCardDragged = cardDragId != null && subscriptionDragState?.draggedId == cardDragId
+    val cardNeighborOffset = if (cardDragId != null && subscriptionDragState != null) {
+        remember(cardDragId) { subscriptionDragState.animatableFor(cardDragId) }
+    } else {
+        null
+    }
+    val currentOnSubscriptionDragFinished by rememberUpdatedState(onSubscriptionDragFinished)
+    DisposableEffect(cardDragId, subscriptionDragState) {
+        onDispose {
+            if (cardDragId != null) subscriptionDragState?.onRowRemoved(cardDragId)
+        }
+    }
+    val cardDragLift by animateFloatAsState(
+        targetValue = if (isCardDragged) 1f else 0f,
+        animationSpec = spring(
+            dampingRatio = Spring.DampingRatioNoBouncy,
+            stiffness = 600f
+        ),
+        label = "subscription_drag_lift"
+    )
+
     Surface(
         shape = SubscriptionCardShape,
         color = MaterialTheme.colorScheme.surfaceContainerHigh,
@@ -984,6 +1116,22 @@ private fun SubscriptionCardWindow(
         modifier = modifier
             .widthIn(max = 640.dp)
             .fillMaxWidth()
+            .zIndex(if (isCardDragged) 10f else 0f)
+            .onSizeChanged { size ->
+                if (cardDragId != null) subscriptionDragState?.itemHeights[cardDragId] = size.height
+            }
+            .graphicsLayer {
+                scaleX = 1f + 0.02f * cardDragLift
+                scaleY = 1f + 0.02f * cardDragLift
+                translationY = when {
+                    isCardDragged && subscriptionDragState != null -> subscriptionDragState.dragOffsetY
+                    cardNeighborOffset != null -> cardNeighborOffset.value
+                    else -> 0f
+                }
+                shadowElevation = 14f * cardDragLift
+                shape = SubscriptionCardShape
+                clip = true
+            }
             .testTag("bottom_subscription_card_${subscription?.id ?: "local"}")
     ) {
         Column(
@@ -1020,6 +1168,56 @@ private fun SubscriptionCardWindow(
                             .then(if (marqueeEnabled) Modifier.basicMarquee(iterations = Int.MAX_VALUE) else Modifier)
                             .testTag("bottom_card_title")
                     )
+
+                    if (subscription != null && subscriptionDragState != null) {
+                        val sub = subscription
+                        val drag = subscriptionDragState
+                        var handleRootY by remember { mutableFloatStateOf(0f) }
+                        Icon(
+                            imageVector = AppIcons.ReorderGrip,
+                            contentDescription = stringResource(R.string.action_reorder_card),
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier
+                                .size(40.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                                .onGloballyPositioned { handleRootY = it.positionInRoot().y }
+                                .pointerInput(sub.id) {
+                                    detectDragGesturesAfterLongPress(
+                                        onDragStart = {
+                                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                            subscriptionPointerRootY?.floatValue = handleRootY
+                                            drag.onDragStart(sub.id)
+                                        },
+                                        onDrag = { change, dragAmount ->
+                                            if (drag.draggedId != sub.id) {
+                                                return@detectDragGesturesAfterLongPress
+                                            }
+                                            change.consume()
+                                            val previousTarget = drag.targetIndex
+                                            drag.onDrag(dragAmount.y)
+                                            subscriptionPointerRootY?.floatValue =
+                                                handleRootY + change.position.y
+                                            if (drag.targetIndex != previousTarget) {
+                                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            }
+                                        },
+                                        onDragEnd = {
+                                            if (drag.draggedId == sub.id) {
+                                                val newOrderIds = drag.pendingOrderIds()
+                                                drag.beginDrop()
+                                                currentOnSubscriptionDragFinished(newOrderIds)
+                                            }
+                                        },
+                                        onDragCancel = {
+                                            if (drag.draggedId == sub.id) {
+                                                drag.onDragCancel()
+                                            }
+                                        }
+                                    )
+                                }
+                                .testTag("subscription_drag_handle_${sub.id}")
+                        )
+                    }
 
                     val actionBg = MaterialTheme.colorScheme.surfaceContainer
 
@@ -1736,409 +1934,4 @@ private fun ServerPingPill(
             }
         }
     }
-}
-
-@Composable
-private fun ConnectionTimer(
-    isConnected: Boolean,
-    startedAtMillis: Long
-) {
-    val active = isConnected && startedAtMillis > 0L
-    var elapsedMillis by remember { mutableLongStateOf(0L) }
-
-    LaunchedEffect(active, startedAtMillis) {
-        if (active) {
-            while (isActive) {
-                elapsedMillis = (System.currentTimeMillis() - startedAtMillis).coerceAtLeast(0L)
-                delay(500L)
-            }
-        } else {
-            elapsedMillis = 0L
-        }
-    }
-
-    AnimatedVisibility(
-        visible = active,
-        enter = fadeIn(tween(340, easing = FastOutSlowInEasing)),
-        exit = fadeOut(tween(240, easing = FastOutSlowInEasing))
-    ) {
-        Text(
-            text = formatDuration(elapsedMillis),
-            style = MaterialTheme.typography.titleMedium.copy(fontFeatureSettings = "tnum"),
-            color = MaterialTheme.colorScheme.primary,
-            textAlign = TextAlign.Center,
-            modifier = Modifier.testTag("connection_timer_text")
-        )
-    }
-}
-
-@Composable
-private fun ManualLinkInputDialog(
-    onDismiss: () -> Unit,
-    onConfirm: (String) -> Unit
-) {
-    var link by remember { mutableStateOf("") }
-
-    PredictiveBackAlertDialog(
-        onDismissRequest = onDismiss,
-        containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
-        shape = DialogCornerShape,
-        title = {
-            Text(
-                text = stringResource(R.string.menu_manual_input),
-                style = MaterialTheme.typography.titleLarge
-            )
-        },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedTextField(
-                    value = link,
-                    onValueChange = { link = it },
-                    placeholder = {
-                        Text(
-                            text = stringResource(R.string.hint_manual_link_input),
-                            style = MaterialTheme.typography.bodySmall
-                        )
-                    },
-                    maxLines = 4,
-                    shape = DialogInputShape,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("manual_link_input")
-                )
-            }
-        },
-        confirmButton = {
-            Button(
-                onClick = { onConfirm(link) },
-                enabled = link.isNotBlank(),
-                modifier = Modifier.testTag("manual_link_confirm_button")
-            ) {
-                Text(stringResource(R.string.action_add))
-            }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) {
-                Text(stringResource(R.string.action_cancel))
-            }
-        }
-    )
-}
-
-@Composable
-private fun ImportLinkConfirmDialog(
-    payload: String,
-    onDismiss: () -> Unit,
-    onConfirm: () -> Unit
-) {
-    // Show the parsed server (name, protocol, endpoint) or the subscription
-    // URL so the user sees exactly what is about to be added.
-    val preview = remember(payload) { describeImportPayload(payload) }
-    PredictiveBackAlertDialog(
-        onDismissRequest = onDismiss,
-        containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
-        shape = DialogCornerShape,
-        title = {
-            Text(
-                text = stringResource(R.string.dialog_import_link_title),
-                style = MaterialTheme.typography.titleLarge
-            )
-        },
-        text = {
-            Text(
-                text = preview,
-                style = MaterialTheme.typography.bodyMedium,
-                modifier = Modifier.testTag("import_link_preview")
-            )
-        },
-        confirmButton = {
-            Button(
-                onClick = onConfirm,
-                modifier = Modifier.testTag("import_link_confirm_button")
-            ) {
-                Text(stringResource(R.string.action_add))
-            }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) {
-                Text(stringResource(R.string.action_cancel))
-            }
-        }
-    )
-}
-
-private fun describeImportPayload(raw: String): String {
-    val firstLine = raw.trim().lineSequence().firstOrNull().orEmpty().trim()
-    val parsed = ShareUriParser.parseSingle(firstLine)
-    if (parsed != null) {
-        val endpoint = "${parsed.address}:${parsed.port}"
-        return "${parsed.name} (${parsed.protocol.displayName} $endpoint)"
-    }
-    if (firstLine.startsWith("https://", ignoreCase = true) ||
-        firstLine.startsWith("http://", ignoreCase = true)
-    ) {
-        return firstLine
-    }
-    return firstLine.ifBlank { raw.take(200) }
-}
-
-@Composable
-private fun RenameSubscriptionDialog(
-    currentName: String,
-    onDismiss: () -> Unit,
-    onConfirm: (String) -> Unit
-) {
-    var name by remember(currentName) { mutableStateOf(currentName) }
-
-    PredictiveBackAlertDialog(
-        onDismissRequest = onDismiss,
-        containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
-        shape = DialogCornerShape,
-        title = {
-            Text(
-                text = stringResource(R.string.dialog_rename_sub_title),
-                style = MaterialTheme.typography.titleLarge
-            )
-        },
-        text = {
-            OutlinedTextField(
-                value = name,
-                onValueChange = { name = it },
-                singleLine = true,
-                placeholder = {
-                    Text(
-                        text = stringResource(R.string.hint_sub_name),
-                        style = MaterialTheme.typography.bodySmall
-                    )
-                },
-                shape = DialogInputShape,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("rename_subscription_input")
-            )
-        },
-        confirmButton = {
-            Button(
-                onClick = { onConfirm(name) },
-                enabled = name.isNotBlank(),
-                modifier = Modifier.testTag("rename_subscription_confirm")
-            ) {
-                Text(stringResource(R.string.action_save))
-            }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) {
-                Text(stringResource(R.string.action_cancel))
-            }
-        }
-    )
-}
-
-@Composable
-private fun ConnectSquareButton(
-    status: VpnStatus,
-    buttonShape: ConnectButtonShape,
-    buttonShapeParams: ButtonShapeParams,
-    connectingSpeedDegPerSec: Int,
-    connectedSpeedDegPerSec: Int,
-    outerBoxSize: Dp,
-    squareSize: Dp,
-    cornerRadius: Dp,
-    borderWidth: Dp,
-    iconSize: Dp,
-    spinnerSize: Dp,
-    spinnerStrokeWidth: Dp,
-    testTagName: String,
-    elevated: Boolean = false,
-    buttonModifier: Modifier = Modifier,
-    onClick: () -> Unit
-) {
-    val isConnected = status == VpnStatus.CONNECTED
-    val isConnecting = status == VpnStatus.CONNECTING || status == VpnStatus.DISCONNECTING
-
-    // Store angle in State without `by` delegate so ONLY graphicsLayer reads it (zero Composition recompositions)
-    val angleState = remember { mutableFloatStateOf(0f) }
-
-    LaunchedEffect(status, buttonShape, connectingSpeedDegPerSec, connectedSpeedDegPerSec) {
-        if (buttonShape == ConnectButtonShape.CIRCLE) {
-            angleState.floatValue = 0f
-            return@LaunchedEffect
-        }
-        when (status) {
-            VpnStatus.CONNECTING, VpnStatus.DISCONNECTING -> {
-                val speed = connectingSpeedDegPerSec.coerceIn(0, 360).toFloat()
-                if (speed > 0f) {
-                    var lastNanos = 0L
-                    while (isActive) {
-                        val frameNanos = withFrameNanos { it }
-                        if (lastNanos != 0L) {
-                            val deltaSec = (frameNanos - lastNanos) / 1_000_000_000f
-                            angleState.floatValue = (angleState.floatValue + speed * deltaSec) % 360f
-                        }
-                        lastNanos = frameNanos
-                    }
-                }
-            }
-
-            VpnStatus.CONNECTED -> {
-                val speed = connectedSpeedDegPerSec.coerceIn(0, 360).toFloat()
-                if (speed > 0f) {
-                    var lastNanos = 0L
-                    while (isActive) {
-                        val frameNanos = withFrameNanos { it }
-                        if (lastNanos != 0L) {
-                            val deltaSec = (frameNanos - lastNanos) / 1_000_000_000f
-                            angleState.floatValue = (angleState.floatValue + speed * deltaSec) % 360f
-                        }
-                        lastNanos = frameNanos
-                    }
-                }
-            }
-
-            VpnStatus.DISCONNECTED, VpnStatus.ERROR -> {
-                val cur = angleState.floatValue
-                if (cur != 0f) {
-                    val symmetryStep = when (buttonShape) {
-                        ConnectButtonShape.SQUARE,
-                        ConnectButtonShape.ROUNDED_SQUARE,
-                        ConnectButtonShape.SQUIRCLE,
-                        ConnectButtonShape.COOKIE_4 -> 90f
-                        ConnectButtonShape.COOKIE_6 -> 60f
-                        ConnectButtonShape.COOKIE_9 -> 40f
-                        ConnectButtonShape.PILL,
-                        ConnectButtonShape.OVAL -> 180f
-                        ConnectButtonShape.ARCH -> 360f
-                        ConnectButtonShape.CIRCLE -> 90f
-                    }
-                    val target = (cur / symmetryStep).roundToInt() * symmetryStep
-                    animate(
-                        initialValue = cur,
-                        targetValue = target,
-                        animationSpec = tween(durationMillis = 480, easing = FastOutSlowInEasing)
-                    ) { value, _ ->
-                        angleState.floatValue = value
-                    }
-                    angleState.floatValue = 0f
-                }
-            }
-        }
-    }
-
-    var prevStatus by remember { mutableStateOf(status) }
-    var activeTargetStatus by remember { mutableStateOf(status) }
-    val statusTransition = remember { Animatable(1f) }
-    LaunchedEffect(status) {
-        if (activeTargetStatus != status) {
-            prevStatus = activeTargetStatus
-            activeTargetStatus = status
-            statusTransition.snapTo(0f)
-            statusTransition.animateTo(
-                targetValue = 1f,
-                animationSpec = tween(durationMillis = 360, easing = FastOutSlowInEasing)
-            )
-            prevStatus = status
-        }
-    }
-
-    val colorScheme = MaterialTheme.colorScheme
-    val transitionT = statusTransition.value
-    val buttonColor = lerp(
-        connectButtonBgFor(prevStatus, colorScheme),
-        connectButtonBgFor(activeTargetStatus, colorScheme),
-        transitionT
-    )
-    val iconTint = lerp(
-        connectButtonIconTintFor(prevStatus, colorScheme),
-        connectButtonIconTintFor(activeTargetStatus, colorScheme),
-        transitionT
-    )
-    val borderColor = lerp(
-        connectButtonBorderFor(prevStatus, colorScheme),
-        connectButtonBorderFor(activeTargetStatus, colorScheme),
-        transitionT
-    )
-
-    val resolvedShape = remember(buttonShape, buttonShapeParams) {
-        buttonShape.toComposeShape(buttonShapeParams)
-    }
-
-    Box(
-        modifier = Modifier.size(outerBoxSize),
-        contentAlignment = Alignment.Center
-    ) {
-        Box(
-            modifier = buttonModifier
-                .size(squareSize)
-                .tvFocusHighlight(cornerRadius = cornerRadius, scaleOnFocus = 1.05f, strokeWidth = 3.dp)
-                // Outer layer only rotates: no clip and no shadow along the
-                // complex contour, so the stroke is never cut off at the edges.
-                .graphicsLayer { rotationZ = angleState.floatValue }
-                // Inner layer composites offscreen while the shape path is
-                // filled and stroked; the path is built once per size.
-                .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
-                .drawWithCache {
-                    val path = resolvedShape.toDrawPath(size, layoutDirection, this)
-                    val strokeWidthPx = borderWidth.toPx() * 2f
-                    onDrawBehind {
-                        drawPath(path, color = buttonColor)
-                        drawPath(path, color = borderColor, style = Stroke(width = strokeWidthPx))
-                    }
-                }
-                .clip(resolvedShape)
-                .clickable(onClick = onClick)
-                .testTag(testTagName)
-        )
-
-        AnimatedContent(
-            targetState = isConnecting,
-            transitionSpec = {
-                (fadeIn(tween(260, easing = FastOutSlowInEasing)) +
-                    scaleIn(initialScale = 0.82f, animationSpec = tween(260, easing = FastOutSlowInEasing)))
-                    .togetherWith(
-                        fadeOut(tween(180, easing = FastOutSlowInEasing)) +
-                            scaleOut(targetScale = 0.82f, animationSpec = tween(180, easing = FastOutSlowInEasing))
-                    )
-            },
-            label = "button_center_icon"
-        ) { loading ->
-            if (loading) {
-                CircularProgressIndicator(
-                    color = iconTint,
-                    strokeWidth = spinnerStrokeWidth,
-                    modifier = Modifier.size(spinnerSize)
-                )
-            } else {
-                Icon(
-                    imageVector = AppIcons.PowerSettingsNew,
-                    contentDescription = if (isConnected) {
-                        stringResource(R.string.action_disconnect)
-                    } else {
-                        stringResource(R.string.action_connect)
-                    },
-                    tint = iconTint,
-                    modifier = Modifier.size(iconSize)
-                )
-            }
-        }
-    }
-}
-
-private fun connectButtonBgFor(status: VpnStatus, cs: ColorScheme): Color = when (status) {
-    VpnStatus.DISCONNECTED -> cs.surfaceContainerHighest
-    VpnStatus.CONNECTING, VpnStatus.DISCONNECTING -> cs.primary.copy(alpha = 0.78f)
-    VpnStatus.CONNECTED -> cs.primary
-    VpnStatus.ERROR -> cs.error
-}
-
-private fun connectButtonIconTintFor(status: VpnStatus, cs: ColorScheme): Color = when (status) {
-    VpnStatus.DISCONNECTED -> cs.onSurface
-    VpnStatus.CONNECTING, VpnStatus.DISCONNECTING, VpnStatus.CONNECTED -> cs.onPrimary
-    VpnStatus.ERROR -> cs.onError
-}
-
-private fun connectButtonBorderFor(status: VpnStatus, cs: ColorScheme): Color = when (status) {
-    VpnStatus.DISCONNECTED -> cs.outline.copy(alpha = 0.45f)
-    VpnStatus.CONNECTING, VpnStatus.DISCONNECTING -> cs.primary.copy(alpha = 0.6f)
-    VpnStatus.CONNECTED -> cs.primaryContainer
-    VpnStatus.ERROR -> cs.errorContainer
 }

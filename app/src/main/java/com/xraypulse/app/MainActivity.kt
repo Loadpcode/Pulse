@@ -286,7 +286,10 @@ class MainActivity : ComponentActivity() {
         val tokenValid = parts != null && parts.size == 3 &&
             parts[0] == token &&
             parts[1] == profileId.toString() &&
-            parts[2].toLongOrNull()?.let { age ->
+            parts[2].toLongOrNull()?.let { writtenAtMs ->
+                // В файле записано время создания токена: возраст — это
+                // now - writtenAt, а не само время записи.
+                val age = System.currentTimeMillis() - writtenAtMs
                 age in 0..TILE_CONNECT_TOKEN_TTL_MS
             } == true
         // Consume the file even on a failed check so a stale token can never
@@ -599,6 +602,7 @@ private fun XRayPulseSingleRoot(
                         }
                     },
                     onReorderProfiles = connectViewModel::reorderProfiles,
+                    onReorderSubscriptions = connectViewModel::reorderSubscriptions,
                     onRefreshSubscription = { subscriptionId ->
                         connectViewModel.refreshSubscription(subscriptionId) { result ->
                             result.onSuccess { count ->
@@ -691,6 +695,7 @@ private fun XRayPulseSingleRoot(
                     onSaveFragment = settingsViewModel::setFragmentSettings,
                     onSaveMux = settingsViewModel::setMuxSettings,
                     onBypassLanChange = settingsViewModel::setBypassLan,
+                    onRoutingPresetChange = settingsViewModel::setRoutingPreset,
                     onMtuChange = settingsViewModel::setMtu,
                     onPreferIpv6Change = settingsViewModel::setEnableIpv6,
                     onSaveAutoUpdate = settingsViewModel::setAutoUpdateSettings,
@@ -752,6 +757,7 @@ private fun XRayPulseSingleRoot(
                     onSaveFragment = settingsViewModel::setFragmentSettings,
                     onSaveMux = settingsViewModel::setMuxSettings,
                     onBypassLanChange = settingsViewModel::setBypassLan,
+                    onRoutingPresetChange = settingsViewModel::setRoutingPreset,
                     onMtuChange = settingsViewModel::setMtu,
                     onPreferIpv6Change = settingsViewModel::setEnableIpv6,
                     onSaveAutoUpdate = settingsViewModel::setAutoUpdateSettings,

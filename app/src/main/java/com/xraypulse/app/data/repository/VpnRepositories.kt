@@ -13,6 +13,7 @@ import com.xraypulse.app.data.local.SubscriptionDao
 import com.xraypulse.app.data.local.SubscriptionEntity
 import com.xraypulse.app.data.parser.ShareUriParser
 import com.xraypulse.app.data.xray.XrayConfigBuilder
+import com.xraypulse.app.model.RoutingPreset
 import com.xraypulse.app.model.AppLanguage
 import com.xraypulse.app.model.VpnStatus
 import com.xraypulse.app.model.AppSettings
@@ -151,6 +152,11 @@ class ProfileRepository(
         profileDao.updateSortOrders(orderedIds)
     }
 
+    suspend fun reorderSubscriptions(orderedIds: List<Long>) {
+        if (orderedIds.isEmpty()) return
+        subscriptionDao.updateSortOrders(orderedIds)
+    }
+
     suspend fun addAndSyncSubscription(name: String, url: String): Result<Int> = withContext(Dispatchers.IO) {
         syncMutex.withLock {
             runCatching {
@@ -161,8 +167,21 @@ class ProfileRepository(
                 val displayName = name.trim().ifBlank {
                     runCatching { java.net.URI(cleanUrl).host ?: "Subscription" }.getOrDefault("Subscription")
                 }
-                val subId = subscriptionDao.insert(SubscriptionEntity(name = displayName, url = cleanUrl))
-                syncSubscriptionInternal(subId, cleanUrl, displayName).getOrThrow()
+                // Новая карточка добавляется в конец списка: sortOrder идёт за
+                // текущим максимумом, а не с нуля, иначе она обгонит карточки,
+                // которые пользователь уже расставил вручную.
+                val nextSortOrder = (subscriptionDao.getAllOnce().maxOfOrNull { it.sortOrder } ?: -1) + 1
+                val subId = subscriptionDao.insert(
+                    SubscriptionEntity(name = displayName, url = cleanUrl, sortOrder = nextSortOrder)
+                )
+                try {
+                    syncSubscriptionInternal(subId, cleanUrl, displayName).getOrThrow()
+                } catch (err: Throwable) {
+                    // Неудачное добавление не должно оставлять пустую
+                    // карточку: повторная попытка создала бы дубль.
+                    runCatching { subscriptionDao.deleteById(subId) }
+                    throw err
+                }
             }
         }
     }
@@ -288,12 +307,12 @@ class ProfileRepository(
     }
 
     /**
-     * Real HTTP execution, direct-first: the app package bypasses the tunnel,
-     * so sync normally reaches the host directly even while the VPN is
-     * connected. If the direct attempt fails (timeout, reset, TLS failure)
-     * and the tunnel is up, the request is retried once through our local
-     * HTTP proxy so it rides the VPN. When that attempt fails too, the last
-     * error propagates and the sync is reported as failed.
+     * Real HTTP execution, VPN-first: the app package bypasses the tunnel, so
+     * a direct request would hand the subscription host to the ISP and the
+     * real IP to the subscription server while the VPN is connected. When the
+     * local proxy endpoint is alive, the request rides the VPN first; only if
+     * that fails is a single direct attempt made. Without a tunnel it is a
+     * single direct request.
      */
     private suspend fun executeSubscriptionRequest(request: Request): okhttp3.Response {
         val (client, viaProxy) = newHttpClient()
@@ -305,29 +324,31 @@ class ProfileRepository(
     }
 
     /**
-     * Internal for tests: the direct-then-via-VPN transport policy for sync.
+     * Internal for tests: the VPN-then-direct transport policy for sync.
      */
     internal suspend fun executeWithVpnFallback(
         viaProxy: Boolean,
         proxyCall: suspend () -> okhttp3.Response,
         directCall: suspend () -> okhttp3.Response
     ): okhttp3.Response {
+        if (!viaProxy) return directCall()
         return try {
-            directCall()
+            proxyCall()
         } catch (e: java.io.IOException) {
-            if (!viaProxy) throw e
-            // Direct path failed while the tunnel is up: fall back to one
-            // attempt through the local proxy so the request rides the VPN.
+            // The published proxy endpoint refused the connection: the :vpn
+            // process died without cleanup. Drop the stale state and retry
+            // directly so the sync still succeeds.
+            if (e is java.net.ConnectException) {
+                appContext?.let { LocalProxyState.clear(it) }
+            }
             VpnSessionManager.appendLog(
-                "Direct subscription sync failed (" + (e.message ?: e.javaClass.simpleName) + "); retrying through the VPN tunnel"
+                "Subscription sync through the VPN failed (" + (e.message ?: e.javaClass.simpleName) + "); falling back to a direct request"
             )
             try {
-                proxyCall()
-            } catch (proxyError: java.net.ConnectException) {
-                // The published proxy endpoint refused the connection: the
-                // :vpn process died without cleanup. Drop the stale state.
-                appContext?.let { LocalProxyState.clear(it) }
-                throw proxyError
+                directCall()
+            } catch (directError: java.io.IOException) {
+                directError.addSuppressed(e)
+                throw directError
             }
         }
     }
@@ -519,18 +540,18 @@ class ProfileRepository(
         )
 
         if (selectedWasInThisSub) {
-            if (insertedIds.isNotEmpty()) {
-                val matchingIdx = previousSelectedKey?.let { key ->
-                    orderedProfiles.indexOfFirst { profileOrderKey(it) == key }
-                } ?: -1
-                val nextSelectedId = if (matchingIdx in insertedIds.indices) {
-                    insertedIds[matchingIdx]
-                } else {
-                    insertedIds.first()
-                }
-                settingsDataStore.setSelectedProfileId(nextSelectedId)
+            val matchingIdx = previousSelectedKey?.let { key ->
+                orderedProfiles.indexOfFirst { profileOrderKey(it) == key }
+            } ?: -1
+            if (matchingIdx >= 0 && insertedIds.isNotEmpty() && matchingIdx < insertedIds.size) {
+                settingsDataStore.setSelectedProfileId(insertedIds[matchingIdx])
             } else {
-                settingsDataStore.setSelectedProfileId(profileDao.getAllOnce().firstOrNull()?.id)
+                // Сервер исчез из подписки (или из базы): выбор сбрасываем явно
+                // и сообщаем в журнал, а не молча подставляем первый сервер.
+                settingsDataStore.setSelectedProfileId(null)
+                VpnSessionManager.appendLog(
+                    "ERROR: selected server disappeared from subscription \"$fallbackName\"; selection cleared"
+                )
             }
         }
         // Adding or resyncing a subscription never auto-selects its servers:
@@ -544,7 +565,9 @@ class ProfileRepository(
     }
 
     private fun profileOrderKey(profile: ServerProfileEntity): String =
-        "${profile.protocol.name}|${profile.address}|${profile.port}|${profile.credential}|${profile.name}"
+        // Имя не входит в ключ: переименование сервера в подписке не должно
+        // разрывать его связь с пользовательским выбором и порядком.
+        "${profile.protocol.name}|${profile.address}|${profile.port}|${profile.credential}"
 
     suspend fun testProfileLatency(profile: ServerProfileEntity): Long = withContext(Dispatchers.IO) {
         val settings = settingsDataStore.getOnce()
@@ -620,6 +643,7 @@ class SettingsRepository(private val dataStore: SettingsDataStore) {
     suspend fun setAppLanguage(language: AppLanguage) = dataStore.setAppLanguage(language)
     suspend fun setMarqueeEnabled(enabled: Boolean) = dataStore.setMarqueeEnabled(enabled)
     suspend fun setBypassLan(bypass: Boolean) = dataStore.setBypassLan(bypass)
+    suspend fun setRoutingPreset(preset: RoutingPreset) = dataStore.setRoutingPreset(preset)
     suspend fun setMtu(mtu: Int) = dataStore.setMtu(mtu)
     suspend fun setEnableIpv6(enabled: Boolean) = dataStore.setEnableIpv6(enabled)
     suspend fun setVerboseLogging(enabled: Boolean) = dataStore.setVerboseLogging(enabled)

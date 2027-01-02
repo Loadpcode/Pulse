@@ -14,6 +14,20 @@ class XrayCoreBridge(private val context: Context) {
     @Volatile
     private var controller: CoreController? = null
 
+    // startCore и stopCore сериализуются общим lock: без него быстрое
+    // переподключение оставляло стартующий startLoop наперегонки со stopLoop,
+    // и ядро могло остаться работать при уже отключённом VPN.
+    private val coreLock = Any()
+
+    // Поколение контроллера: callback.shutdown срабатывает и при штатном
+    // stopLoop, и при падении ядра. Поколение, для которого остановка была
+    // запрошена нами, помечается в stopCore/startCore; shutdown чужого
+    // поколения — незапланированная гибель ядра.
+    @Volatile
+    private var coreGeneration = 0L
+    @Volatile
+    private var intentionalStopGeneration = -1L
+
     fun ensureInitialized() {
         if (initialized) return
         synchronized(this) {
@@ -48,43 +62,57 @@ class XrayCoreBridge(private val context: Context) {
 
     fun startCore(configJson: String, tunFd: Int = 0): Result<Unit> {
         ensureInitialized()
-        return runCatching {
-            stopCore()
-            val callback = object : CoreCallbackHandler {
-                override fun startup(): Long {
-                    VpnSessionManager.appendLog("Xray-core loop started")
-                    return 0L
-                }
-
-                override fun shutdown(): Long {
-                    VpnSessionManager.appendLog("Xray-core loop shutdown")
-                    return 0L
-                }
-
-                override fun onEmitStatus(status: Long, message: String?): Long {
-                    if (!message.isNullOrBlank()) {
-                        VpnSessionManager.appendLog("[core:$status] $message")
+        return synchronized(coreLock) {
+            runCatching {
+                stopCore()
+                val myGeneration = ++coreGeneration
+                val callback = object : CoreCallbackHandler {
+                    override fun startup(): Long {
+                        VpnSessionManager.appendLog("Xray-core loop started")
+                        return 0L
                     }
-                    return 0L
+
+                    override fun shutdown(): Long {
+                        VpnSessionManager.appendLog("Xray-core loop shutdown")
+                        // Shutdown чужого поколения при активном туннеле — ядро
+                        // погибло само: UI не должен продолжать показывать
+                        // «Подключено».
+                        if (myGeneration != intentionalStopGeneration &&
+                            VpnSessionManager.state.value.status == com.xraypulse.app.model.VpnStatus.CONNECTED
+                        ) {
+                            VpnSessionManager.setError("Xray-core stopped unexpectedly")
+                        }
+                        return 0L
+                    }
+
+                    override fun onEmitStatus(status: Long, message: String?): Long {
+                        if (!message.isNullOrBlank()) {
+                            VpnSessionManager.appendLog("[core:$status] $message")
+                        }
+                        return 0L
+                    }
                 }
+                val core = Libv2ray.newCoreController(callback)
+                controller = core
+                core.startLoop(configJson, tunFd)
             }
-            val core = Libv2ray.newCoreController(callback)
-            controller = core
-            core.startLoop(configJson, tunFd)
         }
     }
 
     fun stopCore() {
-        runCatching {
-            controller?.let { core ->
-                if (core.isRunning) {
-                    core.stopLoop()
+        synchronized(coreLock) {
+            runCatching {
+                intentionalStopGeneration = coreGeneration
+                controller?.let { core ->
+                    if (core.isRunning) {
+                        core.stopLoop()
+                    }
                 }
+            }.onFailure { err ->
+                VpnSessionManager.appendLog("Core stop warning: ${err.message}")
             }
-        }.onFailure { err ->
-            VpnSessionManager.appendLog("Core stop warning: ${err.message}")
+            controller = null
         }
-        controller = null
     }
 
     fun isRunning(): Boolean = runCatching { controller?.isRunning == true }.getOrDefault(false)

@@ -69,6 +69,7 @@ import com.xraypulse.app.model.AppLanguage
 import com.xraypulse.app.model.AppThemeMode
 import com.xraypulse.app.model.ButtonShapeParams
 import com.xraypulse.app.model.ConnectButtonShape
+import com.xraypulse.app.model.RoutingPreset
 import com.xraypulse.app.model.SplitTunnelMode
 import com.xraypulse.app.ui.components.AppIcons
 import com.xraypulse.app.ui.components.LocalAdaptiveLayout
@@ -110,6 +111,7 @@ fun SettingsScreen(
     onSaveFragment: (Boolean, String, String, String) -> Unit,
     onSaveMux: (Boolean, Int, Int) -> Unit,
     onBypassLanChange: (Boolean) -> Unit,
+    onRoutingPresetChange: (RoutingPreset) -> Unit,
     onMtuChange: (Int) -> Unit,
     onPreferIpv6Change: (Boolean) -> Unit,
     onSaveAutoUpdate: (Boolean, Boolean, Boolean, Int) -> Unit,
@@ -284,6 +286,7 @@ fun SettingsScreen(
                             onSaveFragment = onSaveFragment,
                             onSaveMux = onSaveMux,
                             onBypassLanChange = onBypassLanChange,
+                            onRoutingPresetChange = onRoutingPresetChange,
                             onMtuChange = onMtuChange,
                             onPreferIpv6Change = onPreferIpv6Change,
                             onSaveAutoUpdate = onSaveAutoUpdate,

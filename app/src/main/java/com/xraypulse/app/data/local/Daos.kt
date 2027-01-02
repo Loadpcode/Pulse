@@ -81,13 +81,13 @@ interface ServerProfileDao {
 
 @Dao
 interface SubscriptionDao {
-    @Query("SELECT * FROM subscriptions ORDER BY id DESC")
+    @Query("SELECT * FROM subscriptions ORDER BY sortOrder ASC, id DESC")
     fun observeAll(): Flow<List<SubscriptionEntity>>
 
     @Query("SELECT * FROM subscriptions WHERE id = :id LIMIT 1")
     suspend fun getById(id: Long): SubscriptionEntity?
 
-    @Query("SELECT * FROM subscriptions ORDER BY id DESC")
+    @Query("SELECT * FROM subscriptions ORDER BY sortOrder ASC, id DESC")
     suspend fun getAllOnce(): List<SubscriptionEntity>
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
@@ -109,6 +109,16 @@ interface SubscriptionDao {
 
     @Query("DELETE FROM subscriptions WHERE id = :id")
     suspend fun deleteById(id: Long)
+
+    @Query("UPDATE subscriptions SET sortOrder = :sortOrder WHERE id = :id")
+    suspend fun updateSortOrder(id: Long, sortOrder: Int)
+
+    @Transaction
+    suspend fun updateSortOrders(orderedIds: List<Long>) {
+        orderedIds.forEachIndexed { index, id ->
+            updateSortOrder(id, index)
+        }
+    }
 }
 
 @Dao

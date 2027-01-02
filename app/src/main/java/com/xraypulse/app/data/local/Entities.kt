@@ -69,7 +69,9 @@ data class SubscriptionEntity(
     // whole parse + upsert pipeline is skipped.
     val etag: String = "",
     val lastModified: String = "",
-    val bodySha256: String = ""
+    val bodySha256: String = "",
+    // Порядок карточки в главном списке; новые подписки падают в конец.
+    val sortOrder: Int = 0
 )
 
 @Entity(tableName = "routing_rules")

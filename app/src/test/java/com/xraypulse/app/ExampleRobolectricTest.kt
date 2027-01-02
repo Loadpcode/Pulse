@@ -255,7 +255,7 @@ class ExampleRobolectricTest {
   }
 
   @Test
-  fun `database migration 1 to 5 adds sortOrder xhttp pin and sync columns safely`() {
+  fun `database migration 1 to 6 adds sortOrder xhttp pin and sync columns safely`() {
     val context = ApplicationProvider.getApplicationContext<Context>()
     val dbFile = context.getDatabasePath("migration_test.db")
     dbFile.delete()
@@ -350,7 +350,8 @@ class ExampleRobolectricTest {
         com.xraypulse.app.data.local.AppDatabase.MIGRATION_1_2,
         com.xraypulse.app.data.local.AppDatabase.MIGRATION_2_3,
         com.xraypulse.app.data.local.AppDatabase.MIGRATION_3_4,
-        com.xraypulse.app.data.local.AppDatabase.MIGRATION_4_5
+        com.xraypulse.app.data.local.AppDatabase.MIGRATION_4_5,
+        com.xraypulse.app.data.local.AppDatabase.MIGRATION_5_6
       )
       .allowMainThreadQueries()
       .build()
@@ -377,6 +378,8 @@ class ExampleRobolectricTest {
       assertEquals("", storedSub.etag)
       assertEquals("", storedSub.lastModified)
       assertEquals("", storedSub.bodySha256)
+      // MIGRATION_5_6 added the subscription card order column with 0 default
+      assertEquals(0, storedSub.sortOrder)
     } finally {
       roomDb.close()
       dbFile.delete()
@@ -820,22 +823,39 @@ class ExampleRobolectricTest {
       )
       val request = okhttp3.Request.Builder().url("https://example.com/sub").build()
 
-      // VPN up: direct first. Direct attempt fails -> one retry through the
-      // local proxy so the request rides the VPN.
+      // VPN up: proxy first. The request rides the VPN, direct is not touched.
+      var directTries = 0
+      val viaVpn = repo.executeWithVpnFallback(
+        viaProxy = true,
+        proxyCall = {
+          fakeSubscriptionResponse(request, 200, "")
+        },
+        directCall = {
+          directTries++
+          fakeSubscriptionResponse(request, 200, "")
+        }
+      )
+      assertEquals(200, viaVpn.code)
+      assertEquals(0, directTries)
+
+      // VPN up, proxy attempt fails -> one direct fallback so the sync still
+      // succeeds (e.g. a stale endpoint whose :vpn process died).
       var proxyTries = 0
       val recovered = repo.executeWithVpnFallback(
         viaProxy = true,
         proxyCall = {
           proxyTries++
-          fakeSubscriptionResponse(request, 200, "")
+          throw java.net.ConnectException("proxy endpoint dead")
         },
-        directCall = { throw java.net.SocketTimeoutException("direct route dead") }
+        directCall = {
+          fakeSubscriptionResponse(request, 200, "")
+        }
       )
       assertEquals(200, recovered.code)
       assertEquals(1, proxyTries)
 
-      // Proxy retry fails too: the last (proxy) error must reach the caller
-      // so the sync is reported as failed.
+      // Both paths fail: the direct error must reach the caller (with the
+      // proxy failure attached) so the sync is reported as failed.
       var surfaced = false
       try {
         repo.executeWithVpnFallback(
@@ -843,12 +863,12 @@ class ExampleRobolectricTest {
           proxyCall = { throw java.net.ConnectException("proxy endpoint dead") },
           directCall = { throw java.net.SocketTimeoutException("direct unreachable") }
         )
-      } catch (e: java.net.ConnectException) {
-        surfaced = true
+      } catch (e: java.net.SocketTimeoutException) {
+        surfaced = e.suppressed.any { it is java.net.ConnectException }
       }
-      assertTrue("proxy retry failure must surface when the direct attempt also fails", surfaced)
+      assertTrue("direct fallback failure must surface when the VPN attempt also fails", surfaced)
 
-      // No VPN (no local proxy endpoint): a single direct attempt, no proxy retry.
+      // No VPN (no local proxy endpoint): a single direct attempt, no proxy try.
       var fallbackTries = 0
       val directOnly = repo.executeWithVpnFallback(
         viaProxy = false,

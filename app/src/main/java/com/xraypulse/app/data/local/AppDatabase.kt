@@ -45,11 +45,11 @@ class VpnTypeConverters {
         SubscriptionEntity::class,
         RoutingRuleEntity::class
     ],
-    version = 5,
+    version = 6,
     // exportSchema stays off: Room 2.7 + KSP2 schema export crashes with
     // kotlinx.serialization JsonDecodingException on this toolchain.
     // TODO: re-check with a newer Room/KSP pair before enabling; until then
-    // every migration (1→2→3→4→5) is covered by a manual Robolectric migration
+    // every migration (1→2→3→4→5→6) is covered by a manual Robolectric migration
     // test in ExampleRobolectricTest instead of a generated schema.
     exportSchema = false
 )
@@ -91,6 +91,14 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_5_6 = object : Migration(5, 6) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                // Ручной порядок карточек подписок в главном списке; существующие
+                // записи получают 0 и сохраняют прежний порядок (sortOrder, id DESC).
+                db.execSQL("ALTER TABLE subscriptions ADD COLUMN sortOrder INTEGER NOT NULL DEFAULT 0")
+            }
+        }
+
         @Volatile
         private var instance: AppDatabase? = null
 
@@ -101,7 +109,7 @@ abstract class AppDatabase : RoomDatabase() {
                     AppDatabase::class.java,
                     "xray_pulse.db"
                 )
-                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6)
                     .build()
                     .also { instance = it }
             }

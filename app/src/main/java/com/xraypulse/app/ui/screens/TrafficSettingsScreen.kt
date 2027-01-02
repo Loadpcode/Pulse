@@ -36,6 +36,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import com.xraypulse.app.ui.components.SyncedTopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -48,6 +49,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import com.xraypulse.app.R
+import com.xraypulse.app.model.RoutingPreset
 import com.xraypulse.app.model.SplitTunnelMode
 import com.xraypulse.app.ui.components.EditableRangeSliderValue
 import com.xraypulse.app.ui.components.EditableSliderValue
@@ -66,6 +68,7 @@ fun TrafficSettingsScreen(
     onSaveFragment: (Boolean, String, String, String) -> Unit,
     onSaveMux: (Boolean, Int, Int) -> Unit,
     onBypassLanChange: (Boolean) -> Unit,
+    onRoutingPresetChange: (RoutingPreset) -> Unit,
     onMtuChange: (Int) -> Unit,
     onPreferIpv6Change: (Boolean) -> Unit,
     onSaveAutoUpdate: (Boolean, Boolean, Boolean, Int) -> Unit,
@@ -106,6 +109,7 @@ fun TrafficSettingsScreen(
             onSaveFragment = onSaveFragment,
             onSaveMux = onSaveMux,
             onBypassLanChange = onBypassLanChange,
+            onRoutingPresetChange = onRoutingPresetChange,
             onMtuChange = onMtuChange,
             onPreferIpv6Change = onPreferIpv6Change,
             onSaveAutoUpdate = onSaveAutoUpdate,
@@ -123,6 +127,7 @@ fun TrafficSettingsContent(
     onSaveFragment: (Boolean, String, String, String) -> Unit,
     onSaveMux: (Boolean, Int, Int) -> Unit,
     onBypassLanChange: (Boolean) -> Unit,
+    onRoutingPresetChange: (RoutingPreset) -> Unit,
     onMtuChange: (Int) -> Unit,
     onPreferIpv6Change: (Boolean) -> Unit,
     onSaveAutoUpdate: (Boolean, Boolean, Boolean, Int) -> Unit,
@@ -178,6 +183,15 @@ fun TrafficSettingsContent(
             contentPadding = PaddingValues(horizontal = 20.dp, vertical = 12.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
+            item(key = "card_reconnect_hint") {
+                Text(
+                    text = stringResource(R.string.hint_applies_after_reconnect),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(horizontal = 4.dp)
+                )
+            }
+
             // 1. Fragmentation + Settings
             item(key = "card_fragment") {
                 TrafficSectionCard {
@@ -466,6 +480,44 @@ fun TrafficSettingsContent(
                 }
             }
 
+            // 3b. Routing preset: the ready-made presets promised in the README,
+            // including the RU bypass that routes geoip:ru / geosite:category-ru
+            // directly and everything else through the VPN.
+            item(key = "card_routing_preset") {
+                TrafficSectionCard {
+                    Text(
+                        text = stringResource(R.string.label_routing_preset),
+                        style = MaterialTheme.typography.titleMedium
+                    )
+                    val globalLabel = stringResource(R.string.routing_preset_global)
+                    val bypassLanLabel = stringResource(R.string.routing_preset_bypass_lan)
+                    val bypassRuLabel = stringResource(R.string.routing_preset_bypass_ru)
+                    SoftSlidingSelector(
+                        options = listOf(
+                            RoutingPreset.GLOBAL,
+                            RoutingPreset.BYPASS_LAN,
+                            RoutingPreset.BYPASS_RU
+                        ),
+                        selectedOption = settings.routingPreset,
+                        optionLabel = { preset ->
+                            when (preset) {
+                                RoutingPreset.GLOBAL -> globalLabel
+                                RoutingPreset.BYPASS_LAN -> bypassLanLabel
+                                RoutingPreset.BYPASS_RU -> bypassRuLabel
+                                RoutingPreset.CUSTOM -> preset.name
+                            }
+                        },
+                        onSelect = onRoutingPresetChange,
+                        optionTestTag = { preset -> "traffic_routing_preset_${preset.name.lowercase()}" }
+                    )
+                    Text(
+                        text = stringResource(R.string.label_routing_preset_desc),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+
             // 4. Network Packet Size (MTU) with magnetic detents, vertical tick marks, and keyboard input
             item(key = "card_mtu") {
                 TrafficSectionCard {
@@ -599,6 +651,76 @@ fun TrafficSettingsContent(
                                 } else {
                                     MaterialTheme.colorScheme.primary
                                 }
+                            )
+                        }
+                        Icon(
+                            imageVector = AppIcons.ChevronRight,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+            }
+
+            // 6b. Kill switch hint: the system "Block connections without VPN"
+            // option closes the leak the app itself cannot fully cover (a dead
+            // tunnel falls back to a blocked TUN, but a system-level block is
+            // stronger and survives process death).
+            item(key = "card_kill_switch") {
+                val context = LocalContext.current
+                val cardShape = remember { RoundedCornerShape(24.dp) }
+                Surface(
+                    shape = cardShape,
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    border = BorderStroke(1.5.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.3f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .tvFocusHighlight(cornerRadius = 24.dp, scaleOnFocus = 1.015f)
+                        .clip(cardShape)
+                        .clickable {
+                            runCatching {
+                                context.startActivity(
+                                    android.provider.Settings.ACTION_VPN_SETTINGS
+                                        .let { android.content.Intent(it) }
+                                        .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+                                )
+                            }
+                        }
+                        .testTag("traffic_kill_switch_hint")
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(18.dp),
+                        horizontalArrangement = Arrangement.spacedBy(14.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f),
+                            modifier = Modifier.size(44.dp)
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = AppIcons.PowerSettingsNew,
+                                    contentDescription = stringResource(R.string.label_kill_switch),
+                                    tint = MaterialTheme.colorScheme.primary
+                                )
+                            }
+                        }
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
+                            Text(
+                                text = stringResource(R.string.label_kill_switch),
+                                style = MaterialTheme.typography.titleMedium,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Text(
+                                text = stringResource(R.string.label_kill_switch_desc),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
                         Icon(

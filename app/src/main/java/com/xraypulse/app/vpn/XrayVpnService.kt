@@ -398,10 +398,7 @@ class XrayVpnService : VpnService() {
                         }.onFailure { err ->
                             VpnSessionManager.appendLog("hev-socks5-tunnel stopped: ${err.message}")
                             if (!intentionalStop && vpnInterface != null && myGeneration == tunnelGeneration.get()) {
-                                VpnSessionManager.setError(err.message ?: "Tunnel engine failed")
-                                tearDownTunAndEngines()
-                                stopForeground(STOP_FOREGROUND_REMOVE)
-                                stopSelf()
+                                killSwitchOnEngineFailure(err.message ?: "Tunnel engine failed")
                             }
                         }
                     }
@@ -739,6 +736,37 @@ class XrayVpnService : VpnService() {
         return file
     }
 
+    /**
+     * Kill switch: движок туннеля (hev или ядро) погиб после подключения.
+     * TUN остаётся поднятым до ручного отключения — трафик приложений
+     * блокируется в мёртвом интерфейсе вместо того, чтобы уходить напрямую.
+     * Гасим движки и поллеры, оставляем сервис и уведомление в состоянии
+     * ошибки; повторное подключение или «Отключить» завершают сессию штатно.
+     */
+    private fun killSwitchOnEngineFailure(message: String) {
+        VpnSessionManager.setError(message)
+        VpnSessionManager.appendLog("Kill switch: TUN stays up so traffic cannot bypass the dead tunnel")
+        activeCoreStart = null
+        lastUnderlyingNetwork = null
+        LocalProxyState.clear(this)
+        statsJob?.cancel()
+        statsJob = null
+        xrayLogJob?.cancel()
+        xrayLogJob = null
+        serviceScope.launch {
+            runCatching { TProxyService.TProxyStopService() }
+            runCatching { coreBridge.stopCore() }
+        }
+        val notifManager = getSystemService(NotificationManager::class.java)
+        notifManager.notify(
+            NOTIFICATION_ID,
+            buildNotification(
+                title = getString(R.string.notif_kill_switch_title),
+                subtitle = message
+            )
+        )
+    }
+
     private fun startStatsPolling() {
         statsJob?.cancel()
         statsJob = serviceScope.launch {
@@ -749,6 +777,16 @@ class XrayVpnService : VpnService() {
             var lastEmittedSpeedNonZero = false
             while (isActive) {
                 delay(1000L)
+                // Ядро погибло при живом интерфейсе: переводим в ошибку и
+                // включаем kill switch, иначе UI продолжал бы показывать
+                // «Подключено» поверх нерабочего туннеля.
+                if (VpnSessionManager.state.value.status == VpnStatus.CONNECTED &&
+                    !coreBridge.isRunning()
+                ) {
+                    VpnSessionManager.appendLog("Xray core is no longer running while the tunnel is up")
+                    killSwitchOnEngineFailure("Xray-core stopped unexpectedly")
+                    return@launch
+                }
                 val hevStats = runCatching { TProxyService.TProxyGetStats() }.getOrNull()
                 if (hevStats != null && hevStats.size >= 4) {
                     // TProxyGetStats returns monotonic cumulative session counters:
@@ -805,7 +843,10 @@ class XrayVpnService : VpnService() {
             val stopped = withTimeoutOrNull(STOP_TEARDOWN_TIMEOUT_MS) {
                 tunnelMutex.withLock {
                     if (myGeneration != tunnelGeneration.get()) return@withLock
-                    tearDownTunAndEngines(stopCore = false, stopTProxy = false)
+                    // hev ещё держит fd TUN: сначала TProxyStopService(), и
+                    // только потом close() — иначе дескриптор закрывается под
+                    // работающим туннелем.
+                    tearDownTunAndEngines(stopCore = false, stopTProxy = true)
                     previousHevJobJoin()
                     // The payload holds proxy credentials; do not keep it on disk while
                     // the VPN is not running.
@@ -814,14 +855,13 @@ class XrayVpnService : VpnService() {
                     // block for seconds or hang.
                     VpnSessionManager.setDisconnected()
                     stopForeground(STOP_FOREGROUND_REMOVE)
-                    // Run the native stop calls in their own coroutine and only
-                    // wait a bounded time, so a wedged TProxyStopService or
-                    // stopLoop cannot hang the disconnect. The mutex stays held
-                    // while we wait, so a new startVpnTunnel cannot begin until
-                    // the stop finished or we gave up waiting; on timeout the
-                    // background job keeps stopping the old core.
+                    // Run the core stop in its own coroutine and only wait a
+                    // bounded time, so a wedged stopLoop cannot hang the
+                    // disconnect. The mutex stays held while we wait, so a new
+                    // startVpnTunnel cannot begin until the stop finished or we
+                    // gave up waiting; on timeout the background job keeps
+                    // stopping the old core.
                     val engineStopJob = serviceScope.launch {
-                        runCatching { TProxyService.TProxyStopService() }
                         runCatching { coreBridge.stopCore() }
                     }
                     withTimeoutOrNull(ENGINE_STOP_JOIN_TIMEOUT_MS) { engineStopJob.join() }
@@ -831,20 +871,21 @@ class XrayVpnService : VpnService() {
             }
             if (stopped != true && myGeneration == tunnelGeneration.get()) {
                 // Teardown did not finish in time: the mutex is held by a stuck
-                // connect, or a native stop call never returned. Close the TUN
+                // connect, or a native stop call never returned. Stop the
+                // tunnel engine first (it owns the TUN fd), then close the TUN
                 // so no traffic bypasses, force the final state and stop the
                 // service instead of hanging in "Disconnecting…" forever.
                 VpnSessionManager.appendLog("Disconnect teardown timed out; forcing stop")
                 // Clear every published/shared piece of state before ending the process.
                 runCatching { LocalProxyState.clear(this@XrayVpnService) }
                 runCatching { File(filesDir, "vpn_launch_payload.json").delete() }
+                runCatching { TProxyService.TProxyStopService() }
                 runCatching { vpnInterface?.close() }
                 vpnInterface = null
                 VpnSessionManager.setDisconnected()
                 stopForeground(STOP_FOREGROUND_REMOVE)
                 stopSelf()
                 // Best effort only: may block, but the service is already stopped.
-                runCatching { TProxyService.TProxyStopService() }
                 coreBridge.stopCore()
                 // This service only ever runs in the :vpn process (see the
                 // manifest). The user-visible state is already resolved and the
