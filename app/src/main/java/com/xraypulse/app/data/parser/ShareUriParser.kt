@@ -251,7 +251,32 @@ object ShareUriParser {
             "hysteria2://" + raw.substring(6)
         } else raw
         val (uriPart, frag) = splitFragment(normalized)
-        val uri = URI(uriPart.replace(" ", "%20"))
+
+        // Диапазон портов (host:443,5000-6000) невалиден для java.net.URI:
+        // такие ссылки раньше молча пропускались. Разбираем authority
+        // вручную, основным считаем первый порт, диапазон сохраняем в
+        // portHopping.
+        var portRange = ""
+        val parseableUriPart = Regex("^hysteria2://(?:([^@/?#]*)@)?([^:/?#]+):([^/?#]+)(.*)$", RegexOption.DOT_MATCHES_ALL)
+            .find(uriPart)
+            ?.let { m ->
+                val userInfo = m.groupValues[1]
+                val host = m.groupValues[2]
+                val portPart = m.groupValues[3]
+                val rest = m.groupValues[4]
+                if (portPart.contains(',') || portPart.contains('-')) {
+                    portRange = portPart
+                    val firstPort = portPart.substringBefore(',').substringBefore('-')
+                        .filter { it.isDigit() }
+                    "hysteria2://" +
+                        (if (userInfo.isNotEmpty()) "$userInfo@" else "") +
+                        host + ":" + firstPort + rest
+                } else {
+                    uriPart
+                }
+            } ?: uriPart
+
+        val uri = URI(parseableUriPart.replace(" ", "%20"))
         val host = uriHost(uri) ?: return null
         val port = if (uri.port > 0) uri.port else 443
         val auth = percentDecode(uri.rawUserInfo) ?: return null
@@ -280,7 +305,7 @@ object ShareUriParser {
             downMbps = query["downmbps"]?.toIntOrNull() ?: 0,
             obfsType = query["obfs"].orEmpty(),
             obfsPassword = query["obfs-password"].orEmpty(),
-            portHopping = query["mport"].orEmpty(),
+            portHopping = query["mport"]?.takeIf { it.isNotBlank() } ?: portRange,
             subscriptionId = subscriptionId
         )
     }
@@ -357,6 +382,14 @@ object ShareUriParser {
                 p.grpcMode.isNotBlank() && !p.grpcMode.equals("gun", true)
             ) {
                 put("mode", p.grpcMode)
+            }
+            if (p.transport == TransportType.XHTTP) {
+                // Без mode/extra ссылка Trojan+XHTTP при повторном импорте
+                // теряет настройки транспорта.
+                if (p.xhttpMode.isNotBlank() && !p.xhttpMode.equals("auto", true)) {
+                    put("mode", p.xhttpMode)
+                }
+                if (p.xhttpExtra.isNotBlank()) put("extra", p.xhttpExtra)
             }
             if (p.publicKey.isNotBlank()) put("pbk", p.publicKey)
             if (p.shortId.isNotBlank()) put("sid", p.shortId)

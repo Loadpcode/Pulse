@@ -9,6 +9,7 @@ import com.xraypulse.app.data.local.ServerProfileEntity
 import com.xraypulse.app.data.local.SubscriptionEntity
 import com.xraypulse.app.data.work.SubscriptionSyncScheduler
 import com.xraypulse.app.data.xray.XrayConfigBuilder
+import com.xraypulse.app.model.RoutingPreset
 import com.xraypulse.app.model.AppLanguage
 import com.xraypulse.app.model.AppSettings
 import com.xraypulse.app.model.AppThemeMode
@@ -391,6 +392,33 @@ class ConnectViewModel(private val container: AppContainer) : ViewModel() {
 
 private val EMBEDDED_SUB_URL_REGEX = Regex("""(?i)\bhttps?://[^\s<>"]+""")
 
+// Ключи конфига, значения которых — секреты (UUID VLESS/VMess, пароль Trojan,
+// auth Hysteria2, пароль obfs). "noauth" — легитимное значение auth, не секрет.
+private val CONFIG_SECRET_KEYS = listOf("id", "password", "auth")
+private val CONFIG_SECRET_VALUES_TO_KEEP = setOf("noauth", "none", "auto")
+
+/**
+ * Маскирует секреты в JSON конфига для предпросмотра/копирования/шаринга:
+ * наружу уходит только замаскированный текст, реальный конфиг живёт в
+ * VpnSessionManager.lastGeneratedConfig.
+ */
+internal fun maskConfigSecrets(json: String): String {
+    if (json.isBlank()) return json
+    var masked = json
+    for (key in CONFIG_SECRET_KEYS) {
+        masked = masked.replace(Regex("\"$key\"\\s*:\\s*\"([^\"]*)\"")) { match ->
+            val value = match.groupValues[1]
+            if (value.isBlank() || value.lowercase() in CONFIG_SECRET_VALUES_TO_KEEP) {
+                match.value
+            } else {
+                val short = if (value.length <= 6) "••••••" else value.take(3) + "••••" + value.takeLast(3)
+                match.value.replace(value, short)
+            }
+        }
+    }
+    return masked
+}
+
 data class SettingsUiState(
     val settings: AppSettings = AppSettings(),
     val xrayVersion: String = "xray-core 26.11.9",
@@ -428,7 +456,7 @@ class SettingsViewModel(private val container: AppContainer) : ViewModel() {
         SettingsUiState(
             settings = settings,
             xrayVersion = coreMeta.first,
-            previewConfigJson = json.ifBlank { coreMeta.second },
+            previewConfigJson = maskConfigSecrets(json.ifBlank { coreMeta.second }),
             installedApps = apps,
             isLoadingApps = loadingApps
         )
@@ -456,6 +484,10 @@ class SettingsViewModel(private val container: AppContainer) : ViewModel() {
 
     fun setBypassLan(bypass: Boolean) {
         viewModelScope.launch { container.settingsRepository.setBypassLan(bypass) }
+    }
+
+    fun setRoutingPreset(preset: RoutingPreset) {
+        viewModelScope.launch { container.settingsRepository.setRoutingPreset(preset) }
     }
 
     fun setMtu(mtu: Int) {
