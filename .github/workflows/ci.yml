@@ -31,61 +31,11 @@ jobs:
         with:
           gradle-version: '9.3.1'
 
-      - name: Download, verify and trim geoip/geosite databases
-        env:
-          GEO_VERSION: "202612062204"
-        run: |
-          mkdir -p app/src/main/assets
-          BASE="https://github.com/Loyalsoldier/v2ray-rules-dat/releases/download/${GEO_VERSION}"
-          for name in geoip geosite; do
-            curl -fL --retry 3 --retry-delay 5 -o "app/src/main/assets/$name.dat" "$BASE/$name.dat"
-            curl -fL --retry 3 --retry-delay 5 -o "/tmp/$name.dat.sha256sum" "$BASE/$name.dat.sha256sum"
-            (cd app/src/main/assets && sha256sum -c "/tmp/$name.dat.sha256sum")
-          done
-
-          # Trim geoip.dat to the lists the app actually routes on (ru + private;
-          # LAN/private is additionally inlined in code, see XrayConfigBuilder).
-          # The full database ships every country and costs APK size plus core
-          # startup decode time. Fail-open: keep the full database if the tool
-          # or the trim step fails, so the build never breaks over this.
-          if command -v go >/dev/null 2>&1 && go install github.com/v2fly/geoip@dcb3001639b418c8cacbfb9a8b9422db12839cb7; then
-            cat > /tmp/geoip-trim.json <<'EOF'
-            {
-              "input": [
-                {
-                  "type": "v2rayGeoIPDat",
-                  "action": "add",
-                  "args": {
-                    "uri": "app/src/main/assets/geoip.dat",
-                    "wantedList": ["ru", "private"]
-                  }
-                }
-              ],
-              "output": [
-                {
-                  "type": "v2rayGeoIPDat",
-                  "action": "output",
-                  "args": { "outputDir": "/tmp/geoip-trimmed", "outputName": "geoip.dat" }
-                }
-              ]
-            }
-          EOF
-            "$(go env GOPATH)/bin/geoip" -c /tmp/geoip-trim.json
-            if [ -s /tmp/geoip-trimmed/geoip.dat ]; then
-              mv /tmp/geoip-trimmed/geoip.dat app/src/main/assets/geoip.dat
-              echo "geoip.dat trimmed to ru+private"
-            else
-              echo "geoip trimming produced no output; keeping the full database"
-            fi
-          else
-            echo "go toolchain unavailable; keeping the full geoip database"
-          fi
-
-          # Runtime checksum manifest: GeoAssetManager reads this tiny asset
-          # instead of hashing the multi-MB databases on every VPN start.
-          (cd app/src/main/assets && sha256sum geoip.dat geosite.dat) > app/src/main/assets/geo.sha256
-          cat app/src/main/assets/geo.sha256
-          ls -la app/src/main/assets
+      # Geo assets (geoip/geosite + geo.sha256 manifest) are downloaded,
+      # verified and trimmed by the downloadGeoAssets Gradle task, so local
+      # builds get them too. The assemble tasks trigger it via mergeAssets.
+      - name: Download geoip/geosite databases (Gradle task)
+        run: gradle --no-configuration-cache downloadGeoAssets
 
       - name: Restore debug keystore
         uses: actions/cache@v4
@@ -196,20 +146,17 @@ jobs:
               # recipients get the required license texts alongside the binaries.
               upload_with_retry release-apk THIRD_PARTY_NOTICES.md || PUBLISHED_ALL=false
             fi
-            if compgen -G "app/build/outputs/apk/debug/*.apk" >/dev/null; then
-              gh release view debug-apk >/dev/null 2>&1 || gh release create debug-apk --title "Debug APK (latest)" --notes "Автоматическая debug-сборка последнего коммита main"
-              upload_dir debug-apk app/build/outputs/apk/debug || PUBLISHED_ALL=false
-            fi
             gh release edit release-apk --notes "Обновлено: $STAMP. Коммит: $SHORT_SHA. Автоматическая release-сборка (R8 + shrink)." >/dev/null 2>&1 || true
             # Mark the rolling release as "Latest" so it is always on top of the Releases page
             gh release edit release-apk --latest >/dev/null 2>&1 || true
-            gh release edit debug-apk --notes "Обновлено: $STAMP. Коммит: $SHORT_SHA. Автоматическая debug-сборка." >/dev/null 2>&1 || true
+            # Debug-APK больше не публикуется: из debug-сборки через USB-отладку
+            # можно извлечь сохранённые серверы; наружу идёт только release.
             if [ "$PUBLISHED_ALL" != "true" ]; then
               echo "PUBLISH_FAILED=true" >> "$GITHUB_ENV"
               exit 1
             fi
             echo "PUBLISH_FAILED=false" >> "$GITHUB_ENV"
-            ASSET_LIST=$( (gh release view release-apk --json assets -q '.assets[] | .name + " " + (.size|tostring) + " bytes"' 2>/dev/null; gh release view debug-apk --json assets -q '.assets[] | .name + " " + (.size|tostring) + " bytes"' 2>/dev/null) | tr '\n' ';')
+            ASSET_LIST=$(gh release view release-apk --json assets -q '.assets[] | .name + " " + (.size|tostring) + " bytes"' 2>/dev/null | tr '\n' ';')
             echo "ASSET_LIST=$ASSET_LIST" >> "$GITHUB_ENV"
           fi
 
