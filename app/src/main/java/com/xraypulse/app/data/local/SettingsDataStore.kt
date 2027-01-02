@@ -14,7 +14,6 @@ import com.xraypulse.app.model.AppSettings
 import com.xraypulse.app.model.AppThemeMode
 import com.xraypulse.app.model.ButtonShapeParams
 import com.xraypulse.app.model.ConnectButtonShape
-import com.xraypulse.app.model.RoutingPreset
 import com.xraypulse.app.model.SplitTunnelMode
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
@@ -33,7 +32,6 @@ class SettingsDataStore(context: Context) {
     private object Keys {
         val SELECTED_PROFILE_ID = longPreferencesKey("selected_profile_id")
         val LAST_CONNECTED_PROFILE_ID = longPreferencesKey("last_connected_profile_id")
-        val ROUTING_PRESET = stringPreferencesKey("routing_preset")
         val SPLIT_TUNNEL_MODE = stringPreferencesKey("split_tunnel_mode")
         val SPLIT_TUNNEL_PACKAGES = stringSetPreferencesKey("split_tunnel_packages")
         val PRIMARY_DNS = stringPreferencesKey("primary_dns")
@@ -77,9 +75,6 @@ class SettingsDataStore(context: Context) {
         AppSettings(
             selectedProfileId = prefs[Keys.SELECTED_PROFILE_ID],
             lastConnectedProfileId = prefs[Keys.LAST_CONNECTED_PROFILE_ID],
-            routingPreset = prefs[Keys.ROUTING_PRESET]?.let {
-                runCatching { RoutingPreset.valueOf(it) }.getOrNull()
-            } ?: RoutingPreset.BYPASS_LAN,
             splitTunnelMode = prefs[Keys.SPLIT_TUNNEL_MODE]?.let {
                 runCatching { SplitTunnelMode.valueOf(it) }.getOrNull()
             } ?: SplitTunnelMode.DISABLED,
@@ -176,9 +171,6 @@ class SettingsDataStore(context: Context) {
         dataStore.edit { it[Keys.BYPASS_LAN] = bypass }
     }
 
-    suspend fun setRoutingPreset(preset: RoutingPreset) {
-        dataStore.edit { it[Keys.ROUTING_PRESET] = preset.name }
-    }
 
     suspend fun setMtu(mtu: Int) {
         dataStore.edit { it[Keys.MTU] = mtu.coerceIn(1200, 9000) }

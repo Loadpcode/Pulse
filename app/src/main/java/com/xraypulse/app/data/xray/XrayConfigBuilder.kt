@@ -3,7 +3,6 @@ package com.xraypulse.app.data.xray
 import com.xraypulse.app.data.local.RoutingRuleEntity
 import com.xraypulse.app.data.local.ServerProfileEntity
 import com.xraypulse.app.model.AppSettings
-import com.xraypulse.app.model.RoutingPreset
 import com.xraypulse.app.model.RuleType
 import com.xraypulse.app.model.SecurityType
 import com.xraypulse.app.model.TransportType
@@ -120,7 +119,7 @@ object XrayConfigBuilder {
             })
         })
 
-        root.put("routing", buildRouting(settings.routingPreset, customRules, settings.bypassLan))
+        root.put("routing", buildRouting(customRules, settings.bypassLan))
 
         return root.toString(2)
     }
@@ -469,7 +468,6 @@ object XrayConfigBuilder {
     }
 
     private fun buildRouting(
-        preset: RoutingPreset,
         customRules: List<RoutingRuleEntity>,
         bypassLan: Boolean = true
     ): JSONObject {
@@ -509,23 +507,6 @@ object XrayConfigBuilder {
                 put("ip", JSONArray(PRIVATE_CIDRS))
                 put("outboundTag", "direct")
             })
-        }
-
-        when (preset) {
-            RoutingPreset.GLOBAL, RoutingPreset.BYPASS_LAN, RoutingPreset.CUSTOM -> Unit
-            RoutingPreset.BYPASS_RU -> {
-                hasIpRule = true
-                rules.put(JSONObject().apply {
-                    put("type", "field")
-                    put("ip", JSONArray(listOf("geoip:ru")))
-                    put("outboundTag", "direct")
-                })
-                rules.put(JSONObject().apply {
-                    put("type", "field")
-                    put("domain", JSONArray(listOf("geosite:category-ru", "regexp:.*\\.ru$")))
-                    put("outboundTag", "direct")
-                })
-            }
         }
 
         return JSONObject().apply {

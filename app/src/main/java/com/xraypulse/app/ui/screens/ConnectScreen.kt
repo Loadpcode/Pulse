@@ -1133,7 +1133,7 @@ private fun SubscriptionCardWindow(
                 scaleX = 1f + 0.02f * cardDragLift
                 scaleY = 1f + 0.02f * cardDragLift
                 translationY = when {
-                    isCardDragged && subscriptionDragState != null -> subscriptionDragState.dragOffsetY
+                    isCardDragged -> subscriptionDragState!!.dragOffsetY
                     cardNeighborOffset != null -> cardNeighborOffset.value
                     else -> 0f
                 }

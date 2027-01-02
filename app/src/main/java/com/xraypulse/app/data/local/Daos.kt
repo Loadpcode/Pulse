@@ -47,15 +47,6 @@ interface ServerProfileDao {
     @Query("DELETE FROM server_profiles WHERE subscriptionId = :subscriptionId")
     suspend fun deleteBySubscription(subscriptionId: Long)
 
-    @Transaction
-    suspend fun replaceSubscriptionProfiles(
-        subscriptionId: Long,
-        profiles: List<ServerProfileEntity>
-    ): List<Long> {
-        deleteBySubscription(subscriptionId)
-        return if (profiles.isNotEmpty()) insertAll(profiles) else emptyList()
-    }
-
     /**
      * Upsert profiles of a subscription while preserving ids of servers that are
      * still present (keeps measured latency and the selected/last-connected

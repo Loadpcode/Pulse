@@ -2,7 +2,6 @@ package com.xraypulse.app.data.local
 
 import android.content.Context
 import com.xraypulse.app.model.AppSettings
-import com.xraypulse.app.model.RoutingPreset
 import com.xraypulse.app.model.SplitTunnelMode
 import java.io.File
 import org.json.JSONArray
@@ -25,7 +24,6 @@ object SettingsSnapshot {
             val json = JSONObject().apply {
                 put("selectedProfileId", settings.selectedProfileId ?: -1L)
                 put("lastConnectedProfileId", settings.lastConnectedProfileId ?: -1L)
-                put("routingPreset", settings.routingPreset.name)
                 put("splitTunnelMode", settings.splitTunnelMode.name)
                 put("splitTunnelPackages", JSONArray(settings.splitTunnelPackages.toList()))
                 put("primaryDns", settings.primaryDns)
@@ -62,9 +60,6 @@ object SettingsSnapshot {
         AppSettings(
             selectedProfileId = json.optLong("selectedProfileId", -1L).takeIf { it > 0L },
             lastConnectedProfileId = json.optLong("lastConnectedProfileId", -1L).takeIf { it > 0L },
-            routingPreset = runCatching {
-                RoutingPreset.valueOf(json.optString("routingPreset"))
-            }.getOrDefault(RoutingPreset.BYPASS_LAN),
             splitTunnelMode = runCatching {
                 SplitTunnelMode.valueOf(json.optString("splitTunnelMode"))
             }.getOrDefault(SplitTunnelMode.DISABLED),

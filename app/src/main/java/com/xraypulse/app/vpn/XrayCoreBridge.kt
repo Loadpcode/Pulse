@@ -34,10 +34,6 @@ class XrayCoreBridge(private val context: Context) {
             if (initialized) return
             runCatching {
                 val assetDir = File(context.filesDir, "xray_assets").apply { mkdirs() }
-                // Expected digests come from the tiny geo.sha256 manifest asset
-                // written by CI, so connect-time never hashes the multi-MB
-                // databases (falls back to hashing when the manifest is absent).
-                GeoAssetManager.sync(context)
                 Libv2ray.initCoreEnv(assetDir.absolutePath, "")
                 val rawVersion = runCatching { Libv2ray.checkVersionX() }.getOrDefault("")
                 val cleanVersion = rawVersion.substringBefore("(").trim()
