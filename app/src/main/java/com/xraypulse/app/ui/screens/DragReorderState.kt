@@ -11,29 +11,31 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
-import com.xraypulse.app.data.local.ServerProfileEntity
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.launch
+import com.xraypulse.app.data.local.ServerProfileEntity
 import kotlin.math.abs
 
 /**
- * Состояние перетаскивания серверов внутри карточки подписки.
+ * Состояние перетаскивания строк вертикального списка (серверы внутри карточки
+ * подписки, сами карточки подписок в главном списке).
  *
  * Ключевая инварианта: пока палец на экране, порядок в композиции не меняется.
  * Строки двигаются только через translationY, поэтому нет кадра, в котором
  * строка видна на новом месте до того, как её смещение приведено к нулю.
  */
-class ServerDragReorderState(
+class DragReorderState<T>(
     private val scope: CoroutineScope,
     private val spacingPx: Float,
     private val defaultRowHeightPx: Float,
     private val boundaryOvershootPx: Float = 0f,
+    private val idOf: (T) -> Long,
     private val onDraggingChanged: (Boolean) -> Unit = {},
 ) {
-    var order: List<ServerProfileEntity> by mutableStateOf(emptyList())
+    var order: List<T> by mutableStateOf(emptyList())
     var draggedId: Long? by mutableStateOf(null)
         private set
     var dragOffsetY: Float by mutableFloatStateOf(0f)
@@ -71,7 +73,7 @@ class ServerDragReorderState(
         var y = 0f
         val last = index.coerceAtMost(order.size)
         for (i in 0 until last) {
-            y += heightOf(order[i].id) + spacingPx
+            y += heightOf(idOf(order[i])) + spacingPx
         }
         return y
     }
@@ -80,7 +82,7 @@ class ServerDragReorderState(
         neighborOffsets.getOrPut(id) { Animatable(0f) }
 
     private fun indexOf(id: Long?): Int =
-        if (id == null) -1 else order.indexOfFirst { it.id == id }
+        if (id == null) -1 else order.indexOfFirst { idOf(it) == id }
 
     /** Требуемое смещение строки-соседа при текущем целевом слоте перетаскиваемой строки. */
     fun requiredNeighborOffset(id: Long): Float {
@@ -131,7 +133,7 @@ class ServerDragReorderState(
 
     private fun updateTarget(from: Int) {
         if (order.isEmpty() || from !in order.indices) return
-        val step = heightOf(order[from].id) + spacingPx
+        val step = heightOf(idOf(order[from])) + spacingPx
         var t = targetIndex.coerceIn(0, order.lastIndex)
         var changed = false
         while (t < order.lastIndex &&
@@ -155,10 +157,10 @@ class ServerDragReorderState(
     private fun animateNeighborsToTargets() {
         neighborAnimJob?.cancel()
         neighborAnimJob = scope.launch {
-            order.map { profile ->
+            order.map { item ->
                 async {
-                    val target = requiredNeighborOffset(profile.id)
-                    animatableFor(profile.id).animateTo(target, neighborSpec)
+                    val target = requiredNeighborOffset(idOf(item))
+                    animatableFor(idOf(item)).animateTo(target, neighborSpec)
                 }
             }.awaitAll()
         }
@@ -174,7 +176,7 @@ class ServerDragReorderState(
         if (from < 0 || t < 0 || order.size < 2) return null
         return order.toMutableList()
             .apply { add(t, removeAt(from)) }
-            .map { it.id }
+            .map(idOf)
     }
 
     /**
@@ -249,18 +251,18 @@ class ServerDragReorderState(
      * сохраняется (обновления пинга подтягиваются по id), а изменение состава
      * серверов сбрасывает перетаскивание.
      */
-    fun onSourceProfilesChanged(source: List<ServerProfileEntity>) {
+    fun onSourceItemsChanged(source: List<T>) {
         if (!isDragging) {
             order = source
             return
         }
-        if (order.map { it.id }.toSet() != source.map { it.id }.toSet()) {
+        if (order.map(idOf).toSet() != source.map(idOf).toSet()) {
             draggedId?.let { onRowRemoved(it) }
             order = source
             return
         }
-        val byId = source.associateBy { it.id }
-        order = order.map { byId[it.id] ?: it }
+        val byId = source.associateBy(idOf)
+        order = order.map { byId[idOf(it)] ?: it }
     }
 
     private fun resetDrag() {
@@ -270,3 +272,6 @@ class ServerDragReorderState(
         onDraggingChanged(false)
     }
 }
+
+/** Перетаскивание серверов внутри карточки подписки. */
+typealias ServerDragReorderState = DragReorderState<ServerProfileEntity>

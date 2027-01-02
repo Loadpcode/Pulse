@@ -255,7 +255,7 @@ class ExampleRobolectricTest {
   }
 
   @Test
-  fun `database migration 1 to 5 adds sortOrder xhttp pin and sync columns safely`() {
+  fun `database migration 1 to 6 adds sortOrder xhttp pin and sync columns safely`() {
     val context = ApplicationProvider.getApplicationContext<Context>()
     val dbFile = context.getDatabasePath("migration_test.db")
     dbFile.delete()
@@ -350,7 +350,8 @@ class ExampleRobolectricTest {
         com.xraypulse.app.data.local.AppDatabase.MIGRATION_1_2,
         com.xraypulse.app.data.local.AppDatabase.MIGRATION_2_3,
         com.xraypulse.app.data.local.AppDatabase.MIGRATION_3_4,
-        com.xraypulse.app.data.local.AppDatabase.MIGRATION_4_5
+        com.xraypulse.app.data.local.AppDatabase.MIGRATION_4_5,
+        com.xraypulse.app.data.local.AppDatabase.MIGRATION_5_6
       )
       .allowMainThreadQueries()
       .build()
@@ -377,6 +378,8 @@ class ExampleRobolectricTest {
       assertEquals("", storedSub.etag)
       assertEquals("", storedSub.lastModified)
       assertEquals("", storedSub.bodySha256)
+      // MIGRATION_5_6 added the subscription card order column with 0 default
+      assertEquals(0, storedSub.sortOrder)
     } finally {
       roomDb.close()
       dbFile.delete()

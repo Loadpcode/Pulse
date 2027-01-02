@@ -599,6 +599,7 @@ private fun XRayPulseSingleRoot(
                         }
                     },
                     onReorderProfiles = connectViewModel::reorderProfiles,
+                    onReorderSubscriptions = connectViewModel::reorderSubscriptions,
                     onRefreshSubscription = { subscriptionId ->
                         connectViewModel.refreshSubscription(subscriptionId) { result ->
                             result.onSuccess { count ->

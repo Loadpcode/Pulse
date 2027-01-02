@@ -151,6 +151,11 @@ class ProfileRepository(
         profileDao.updateSortOrders(orderedIds)
     }
 
+    suspend fun reorderSubscriptions(orderedIds: List<Long>) {
+        if (orderedIds.isEmpty()) return
+        subscriptionDao.updateSortOrders(orderedIds)
+    }
+
     suspend fun addAndSyncSubscription(name: String, url: String): Result<Int> = withContext(Dispatchers.IO) {
         syncMutex.withLock {
             runCatching {
@@ -161,7 +166,13 @@ class ProfileRepository(
                 val displayName = name.trim().ifBlank {
                     runCatching { java.net.URI(cleanUrl).host ?: "Subscription" }.getOrDefault("Subscription")
                 }
-                val subId = subscriptionDao.insert(SubscriptionEntity(name = displayName, url = cleanUrl))
+                // Новая карточка добавляется в конец списка: sortOrder идёт за
+                // текущим максимумом, а не с нуля, иначе она обгонит карточки,
+                // которые пользователь уже расставил вручную.
+                val nextSortOrder = (subscriptionDao.getAllOnce().maxOfOrNull { it.sortOrder } ?: -1) + 1
+                val subId = subscriptionDao.insert(
+                    SubscriptionEntity(name = displayName, url = cleanUrl, sortOrder = nextSortOrder)
+                )
                 syncSubscriptionInternal(subId, cleanUrl, displayName).getOrThrow()
             }
         }

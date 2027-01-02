@@ -17,6 +17,7 @@
     <string name="hint_manual_link_input">vless://, vmess://, trojan://, hy2://, https://…</string>
     <string name="action_refresh">Обновить</string>
     <string name="action_toggle_list">Скрыть или показать список</string>
+    <string name="action_reorder_card">Удерживайте и тяните, чтобы переместить</string>
     <string name="label_servers_card_title">Подписка</string>
     <string name="empty_servers_short">Серверы пока не добавлены</string>
     <string name="label_usage_unlimited">Без лимита трафика</string>

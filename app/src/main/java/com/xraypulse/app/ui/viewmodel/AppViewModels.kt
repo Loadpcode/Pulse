@@ -263,6 +263,13 @@ class ConnectViewModel(private val container: AppContainer) : ViewModel() {
         }
     }
 
+    fun reorderSubscriptions(orderedIds: List<Long>) {
+        if (orderedIds.isEmpty()) return
+        viewModelScope.launch {
+            container.profileRepository.reorderSubscriptions(orderedIds)
+        }
+    }
+
     fun startVpn(context: Context, profileId: Long) {
         val appContext = context.applicationContext
         cancelPings()
